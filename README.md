@@ -73,12 +73,10 @@ silently drops a relocation whose address falls outside the memory it has
 mapped, which the compiler's one-past-the-end loop pointers can do. The
 sprite-byte buffers carry a row of slack for that reason.
 
-The text uses all 40 columns, so the last glyph sits flush against the right
-edge of the picture at pixel 159. A display that trims the edges, such as an
-emulator's CRT curvature effect or a television's overscan, can hide that
-pixel. To leave the 40th column blank as a margin, set `COLUMNS = 39` in
-`tools/gen40.py` and run `make templates`; the templates themselves are
-unchanged.
+The last glyph sits flush against the right edge of the picture at pixel
+159. An emulator's CRT effects (Gopher2600's blur and curvature, unless
+pixel-perfect mode is on) or a television's overscan can hide that pixel;
+the TIA output is complete.
 
 ## Credits
 
