@@ -948,8 +948,10 @@ void textKernel() {
             vcsNop2();
     }
 
-    // Line 3: colours; A, X and Y loaded with $FF for the bus-stuffed stores
-    // (nothing in the kernel changes them again); the picture on at the end.
+    // Line 3: colours; A, X and Y loaded with the bus-stuffing masks, which
+    // nothing after this may change: on hardware vcsWrite3 takes the bits it
+    // cannot stuff from them, so later 5-cycle writes are a NOP and a vcsWrite3
+    // (vcsWrite5's LDA would clobber A); the picture on at the end.
     vcsSta3(HMOVE);                   // 3
     vcsWrite5(REFP0, 0);              // 8
     vcsWrite5(REFP1, 0);              // 13
@@ -962,7 +964,7 @@ void textKernel() {
     vcsLdyForBusStuff2();             // 39
     vcsJmp3();                        // 42
     vcsNop2n(13);                     // 68
-    vcsWrite5(VBLANK, 0);             // 73
+    vcsNop2(); vcsWrite3(VBLANK, 0);             // 73
     vcsJmp3();                        // 76
 
     // the visible lines: blank ones, the hand-over line into the header, the header row
@@ -985,10 +987,10 @@ void textKernel() {
     vcsWrite3(GRP0, 0);         // 3: before the copy that wraps to pixel 0
     vcsWrite3(GRP1, 0);         // 6
     vcsWrite3(ENABL, 0);        // 9
-    vcsWrite5(COLUBK, backCol); // 14
-    vcsWrite5(COLUP0, textCol); // 19
-    vcsWrite5(COLUP1, textCol); // 24: P1 and the ball are blank by now
-    vcsWrite5(COLUPF, textCol); // 29
+    vcsNop2(); vcsWrite3(COLUBK, backCol); // 14
+    vcsNop2(); vcsWrite3(COLUP0, textCol); // 19
+    vcsNop2(); vcsWrite3(COLUP1, textCol); // 24: P1 and the ball are blank by now
+    vcsNop2(); vcsWrite3(COLUPF, textCol); // 29
     vcsJmp3();                  // 32
     vcsNop2n(22);               // 76
     for (int i = 1; i < HEADER_GAP; i++)
@@ -1159,19 +1161,22 @@ void textKernel() {
     vcsWrite5(VDELP0, 0);
     vcsWrite5(VDELP1, 0);
     vcsWrite5(ENAM0, 0);
-    // A, X and Y hold $FF from here: the stuffed stores need it
+    // A, X and Y hold the bus-stuffing masks from here: on hardware
+    // vcsWrite3 takes the bits it cannot stuff from them, so nothing after
+    // this may change them (5-cycle writes are a NOP and a vcsWrite3, not
+    // vcsWrite5, whose LDA would clobber A)
     vcsLdaForBusStuff2();
     vcsLdxForBusStuff2();
     vcsLdyForBusStuff2();
     vcsSta3(WSYNC);
 
     vcsSta3(HMCLR);
-    vcsWrite5(HMP0, 0xC0);
-    vcsWrite5(HMP1, 0x80);
-    vcsWrite5(HMM0, 0x80); // with HMP1, for a first B line
+    vcsNop2(); vcsWrite3(HMP0, 0xC0);
+    vcsNop2(); vcsWrite3(HMP1, 0x80);
+    vcsNop2(); vcsWrite3(HMM0, 0x80); // with HMP1, for a first B line
     vcsNop2n(23);
     vcsJmp3();
-    vcsWrite5(VBLANK, 0); // @72: the rest of this line is under the right mask
+    vcsNop2(); vcsWrite3(VBLANK, 0); // @72: the rest of this line is under the right mask
     vcsSta3(WSYNC);
 
     for (int i = 0; i < PAD_TOP; i++)
@@ -1179,9 +1184,9 @@ void textKernel() {
 
     drawRow(rows32[0], even);
 
-    vcsWrite5(COLUBK, backCol);
-    vcsWrite5(COLUP0, textCol);
-    vcsWrite5(COLUP1, textCol);
+    vcsNop2(); vcsWrite3(COLUBK, backCol);
+    vcsNop2(); vcsWrite3(COLUP0, textCol);
+    vcsNop2(); vcsWrite3(COLUP1, textCol);
     for (int i = 0; i < HEADER_GAP; i++)
         vcsSta3(WSYNC);
 
