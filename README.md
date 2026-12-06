@@ -3,7 +3,7 @@
 Text screens for the Atari 2600, for ARM cartridges that run ELF programs
 through vcsLib (PlusCart, UnoCart, Duo). They show a scrolling text in the
 PlusCart menu's font, 13 rows down plus a header row, drawn with the two
-player sprites. Two kernels, chosen at build time:
+player sprites (and, with 32 columns, missile 0). Two kernels, chosen at build time:
 
 - **32 columns** (the default): the PlusCart menu kernel, 128 pixels across,
   with missile 0 drawing the three pixel columns the original cannot.
@@ -12,7 +12,20 @@ player sprites. Two kernels, chosen at build time:
 - **40 columns**: generated scanline templates covering all 160 pixels.
   Text is **fixed-width only**.
 
-![Desiderata, proportional, 32-column kernel](doc/screenshot.png)
+32 columns, proportional:
+
+![Desiderata, proportional, 32-column kernel](doc/screenshot-32-proportional.png)
+
+32 columns, fixed-width:
+
+![Desiderata, fixed-width, 32-column kernel](doc/screenshot-32-fixed.png)
+
+40 columns (always fixed-width):
+
+![Desiderata, fixed-width, 40-column kernel](doc/screenshot-40-fixed.png)
+
+(Each kernel draws half the pixels on alternate frames; these screenshots
+combine two consecutive frames, as the eye does.)
 
 ## Building
 
@@ -87,21 +100,56 @@ at a chosen cycle. The kernels are such streams, cycle-exact from the first
 visible line to the last. Text is laid out in pixels into a bitmap per glyph
 line, and each sprite copy is given the 8 pixels from its own position.
 
-**32 columns.** The PlusCart menu draws 32 columns with the players set to
-three close copies and re-strobed mid-line, alternating two complementary
-scanline patterns down each row and swapping them every frame. Three of its
-late copies land a pixel right, so it can never draw screen pixels 104, 120
-and 136. Those are exactly 16 apart, as missile 0's three copies are with the
-same NUSIZ, so the missile is parked at 104 and switched on before each copy
-on the lines that need it. The scanline patterns use bus-stuffed stores at
-the original's cycles, which frees the cycles for the missile's writes; its
-motion register follows player 1's so the late HMOVE leaves it in place.
+### 32 columns: the PlusCart menu's missing columns, and the fix
 
-**40 columns.** This kernel covers all 160 pixels, 20 sprite copies a line,
-with a fixed template per frame: even frames draw one half of the character
-pairs, odd frames the other, so each character is drawn whole on every second
-frame. It never draws 9 of the 160 pixels, and keeps them on fixed-width
-text's blank gap columns; that is why this kernel is fixed-width only. It depends on three things:
+The PlusCart menu draws 32 columns with the players set to three close copies
+and re-strobed mid-line, alternating two complementary scanline patterns down
+each row and swapping them every frame, so each pixel is drawn on alternate
+frames.
+
+**The flaw in the original.** In one of the two patterns the last three
+player 0 copies land a pixel to the right of where they should. Their bytes
+are shifted to compensate, but that leaves the first pixel of each of those
+three character pairs with no copy over it: screen pixels **104, 120 and
+136** can never be drawn. In the PlusCart menu those columns are always
+blank, so any glyph pixel falling on them goes missing.
+
+**The fix here.** The three pixels are exactly 16 apart, which is the spacing
+of missile 0's three copies with the same three-close-copies NUSIZ. So
+missile 0 is parked at screen 104, and on the scanlines that need it, its
+enable (ENAM0) is set or cleared just before each of its copies is drawn,
+from three extra bytes packed after each line's sprite bytes. To find the
+cycles for those writes, the scanline patterns use bus-stuffed stores
+(`vcsWrite3`, 3 cycles with no load) at the original's cycles, which frees
+time for the missile's writes. The missile's motion register follows player
+1's so the late HMOVE leaves it in place. The result covers all 128 pixels,
+so the 32-column kernel can draw proportional text, which puts glyph pixels
+anywhere on the line. See the 32-column packer and `lineA` in `text.cpp`.
+
+### 40 columns, and why it is fixed-width only
+
+This kernel covers the full 160 pixels with 20 sprite copies a line, with a
+fixed template per frame: even frames draw one half of the character pairs,
+odd frames the other, so each character is drawn whole on every second
+frame.
+
+**The 7 undrawn pixels.** Between them the two templates still never draw 7
+of the 160 pixels, at points where neighbouring copies do not quite meet.
+The search could not find templates without such gaps in the cycles a line
+has.
+
+**Why proportional text is not available.** Fixed-width text uses 4-pixel
+cells whose first column is always blank, and the templates are placed so
+every undrawn pixel falls on one of those blank gap columns, so nothing is
+lost. Proportional text puts glyph pixels at any x, so some would land on the
+undrawn pixels and disappear, breaking letters. 40 columns is therefore
+hardwired to fixed-width: `TEXT_LAYOUT_PROPORTIONAL`, the `mode` passed to
+`textSet` and the markers are all ignored. An experiment to light the gaps
+with the ball (`BALL_FILL40` in `text.cpp`, and the missile/ball searches in
+`tools/fill40.py` and `searchfill40.py`) can cover all but pixel 152, so it
+is not built.
+
+The 40-column kernel depends on three things:
 
 - **bus stuffing**, which lets a byte be written in 3 cycles with no load,
   so a line has room for 10 copies and the strobes between them;
