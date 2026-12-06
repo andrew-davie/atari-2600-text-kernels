@@ -2,9 +2,8 @@
 
 A 40-column text screen for the Atari 2600, for ARM cartridges that run ELF
 programs through vcsLib (PlusCart, UnoCart, Duo). It shows a scrolling text
-in the PlusCart menu's font, 13 rows down plus a header row, drawn with the
-two player sprites. The kernel covers 40 characters across; the sample uses
-39 and keeps the last as a margin.
+in the PlusCart menu's font, 40 characters across and 13 rows down plus a
+header row, drawn with the two player sprites.
 
 ![Desiderata, 40 columns](doc/screenshot.png)
 
@@ -74,10 +73,12 @@ silently drops a relocation whose address falls outside the memory it has
 mapped, which the compiler's one-past-the-end loop pointers can do. The
 sprite-byte buffers carry a row of slack for that reason.
 
-The templates cover all 40 columns, but the text uses 39: the 40th, pixels
-156 to 159, is left blank as a margin against a display's overscan. To use
-it, set `COLUMNS = 0` in `tools/gen40.py` and run `make templates`; the
-templates themselves are unchanged.
+The text uses all 40 columns, so the last glyph sits flush against the right
+edge of the picture at pixel 159. A display that trims the edges, such as an
+emulator's CRT curvature effect or a television's overscan, can hide that
+pixel. To leave the 40th column blank as a margin, set `COLUMNS = 39` in
+`tools/gen40.py` and run `make templates`; the templates themselves are
+unchanged.
 
 ## Credits
 

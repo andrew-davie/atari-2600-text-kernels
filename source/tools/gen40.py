@@ -64,7 +64,7 @@ PRESETS['frame39'] = dict(mode='frame',
                                   [{0: [('d', 75), ('s', 138), ('s', 156)], 1: [('d', 84), ('s', 147)]}]],
                           parked=None)
 PRESET = 'frame40'
-COLUMNS = 39 # columns used of those covered: the last is left blank as a margin for overscan (0 = all 40)
+COLUMNS = 0 # columns used of those covered (0 = all 40); 39 leaves the last blank as a margin for displays that trim the edge
 MODE = PRESETS[PRESET]['mode']
 CYCLES = PRESETS[PRESET]['cycles']
 PARKED = PRESETS[PRESET]['parked']
