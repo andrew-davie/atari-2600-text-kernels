@@ -11,13 +11,13 @@
 # then just builds).
 
 PROJECT = textdraw
-OS := $(shell uname)
 
-CC = arm-none-eabi
+# The GNU Arm Embedded toolchain: arm-none-eabi-g++ from the PATH, or from the
+# directory TOOLCHAIN names (with its trailing slash), e.g.
+#   make TOOLCHAIN=/opt/gcc-arm-none-eabi/bin/
+TOOLCHAIN ?= $(if $(shell command -v arm-none-eabi-g++ 2>/dev/null),,$(HOME)/Documents/software/gcc-arm-none-eabi/bin/)
+CC = $(TOOLCHAIN)arm-none-eabi
 GOPHER ?= $(wildcard ../../Gopher2600/gopher2600_darwin_arm64)
-ifeq ($(OS), Darwin)
-    CC = ~/Documents/software/gcc-arm-none-eabi/bin/arm-none-eabi
-endif
 
 SOURCES = textdraw.cpp text.cpp
 HEADERS = textdraw.h text.h text40.inc text40cols.h font.h desiderata.h joystick.h

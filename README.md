@@ -9,11 +9,14 @@ header row, drawn with the two player sprites.
 
 ## Building
 
-Needs the GNU Arm Embedded toolchain (`arm-none-eabi-g++`) and Python 3 for
-the generators.
+Needs the GNU Arm Embedded toolchain (`arm-none-eabi-g++`, GCC 14 was used)
+and Python 3 for the generators.
 
     cd source
     make textdraw.bin
+
+The makefile uses `arm-none-eabi-g++` from the PATH; if it is installed
+elsewhere, pass its directory: `make TOOLCHAIN=/path/to/bin/ textdraw.bin`.
 
 `textdraw.bin` is the ELF the cartridge loads. `make` with no target also
 starts it in Gopher2600 if the emulator is found (see the makefile).
