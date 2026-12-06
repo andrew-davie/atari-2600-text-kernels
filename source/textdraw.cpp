@@ -10,7 +10,7 @@
 
 #include "textdraw.h"
 
-#include "desiderata.h"
+#include "jabberwocky.h"
 #include "text.h"
 
 // the input, read by the kernel each frame (see textdraw.h)
@@ -41,7 +41,7 @@ extern "C" int elf_main(uint32_t *args) {
     activeSystem = (systemType == ST_NTSC_2600 || systemType == ST_NTSC_7800) ? SYSTEM_NTSC : SYSTEM_PAL;
 
     // the header row: the title at the left, the author at the right
-    textSet("Desiderata\tMax Ehrmann", desiderata, TEXT_PROPORTIONAL); // the tab right-aligns the author
+    textSet("Jabberwocky\tLewis Carroll", jabberwocky, TEXT_PROPORTIONAL); // the tab right-aligns the author
 
     while (true) {
         textKernel(); // the picture: ends by restarting the overblank loop

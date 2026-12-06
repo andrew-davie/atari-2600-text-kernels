@@ -85,7 +85,6 @@ static int textFrame = 0;
 // the cell's left (the gap column first, as the PlusCart menu), drawn from
 // the font's fixed-width set (fontFixed[], 3 columns a character).
 
-#define MARGIN 1      // proportional: pixels before the first glyph and after the last
 #define FIXED_CELL 4
 #define FIXED_INSET 1
 #define FIXED_WIDTH 3 // glyph columns in a cell
@@ -103,13 +102,14 @@ static inline const Glyph *glyphArt(char c, bool fixed) {
     return fixed ? &fontFixed[c - FONT_FIRST] : &font[c - FONT_FIRST];
 }
 
-static inline int lineMargin(bool fixed) { return fixed ? 0 : MARGIN; }
+#define BASELINE 9 // the glyph row letters stand on (the bottom of "a"; "y" descends below it)
 
 // Lay out n characters (or a whole string, n < 0) from the pen: each one's x
 // (if wanted), the right edge of the last glyph in *end, and the pen after
-// it is returned. Careful with loops that scan to a string's end: GCC turns
-// a bare one into a call to strlen, which the firmware does not provide
-// (the ARM faults, and the mock build can't tell).
+// it is returned. A glyph's advance looks at the character after it (the
+// string goes on past n). Careful with loops that scan to a string's end:
+// GCC turns a bare one into a call to strlen, which the firmware does not
+// provide (the ARM faults, and the mock build can't tell).
 static int layoutFrom(int pen, const char *s, int n, uint8_t *x, int *end, bool fixed) {
     int e = pen;
     for (int i = 0; i != n && s[i]; i++) {
@@ -123,6 +123,12 @@ static int layoutFrom(int pen, const char *s, int n, uint8_t *x, int *end, bool 
             px = pen;
             e = px + g->width;
             pen = e + ((g->flags & FONT_NOSPACE) ? 0 : FONT_GAP);
+            // a comma tucks in a column under a glyph whose bottom-right two
+            // pixels (its last column, on the baseline and the row above)
+            // are both off
+            uint8_t right = (uint8_t)(0x80 >> (g->width - 1));
+            if (s[i + 1] == ',' && !((g->rows[BASELINE] | g->rows[BASELINE - 1]) & right))
+                pen--;
         }
         if (x)
             x[i] = (uint8_t)px;
@@ -138,12 +144,12 @@ static int layoutFrom(int pen, const char *s, int n, uint8_t *x, int *end, bool 
 static uint8_t penX[TEXT_LINE_MAX + 1];
 
 static int layoutLine(const char *text, bool fixed) {
-    int n = 0, pen = lineMargin(fixed);
+    int n = 0, pen = 0;
     for (; text[n]; n++) {
         if (text[n] == '\t') {
             int end;
             layoutFrom(pen, text + n + 1, -1, 0, &end, fixed);
-            int start = pen + (TEXT_PIXELS - lineMargin(fixed) - end);
+            int start = pen + (TEXT_PIXELS - end);
             if (start < pen)
                 start = pen;
             penX[n] = (uint8_t)pen;
@@ -192,8 +198,7 @@ void textSet(const char *header, const char *body, int mode) {
     textUsed = 0;
     static char line[TEXT_LINE_MAX + 1];
     int used = 0; // characters on the line
-    int pen = lineMargin(fixed); // where the next glyph goes
-    int limit = TEXT_PIXELS - lineMargin(fixed);
+    int pen = 0; // where the next glyph goes
 
     const char *p = body;
     while (*p && lineCount < TEXT_MAX_LINES) {
@@ -203,7 +208,7 @@ void textSet(const char *header, const char *body, int mode) {
             if (used)
                 storeLine(line, used, fixed);
             used = 0;
-            pen = lineMargin(fixed);
+            pen = 0;
             if (lineCount < TEXT_MAX_LINES && p[1])
                 storeLine("", 0, fixed);
             p++;
@@ -216,8 +221,7 @@ void textSet(const char *header, const char *body, int mode) {
                 storeLine(line, used, fixed);
             used = 0;
             fixed = *p == TEXT_MARK_FIXED[0] || !TEXT_PROPORTIONAL_OK;
-            pen = lineMargin(fixed);
-            limit = TEXT_PIXELS - lineMargin(fixed);
+            pen = 0;
             p++;
             continue;
         }
@@ -237,10 +241,10 @@ void textSet(const char *header, const char *body, int mode) {
         if (used) {
             int end;
             layoutFrom(layoutFrom(pen, " ", 1, 0, 0, fixed), w, wlen, 0, &end, fixed);
-            if (end > limit || used + 1 + wlen > TEXT_LINE_MAX) {
+            if (end > TEXT_PIXELS || used + 1 + wlen > TEXT_LINE_MAX) {
                 storeLine(line, used, fixed);
                 used = 0;
-                pen = lineMargin(fixed);
+                pen = 0;
                 if (lineCount >= TEXT_MAX_LINES)
                     break;
             }
@@ -254,10 +258,10 @@ void textSet(const char *header, const char *body, int mode) {
         for (int i = 0; i < wlen; i++) {
             int end;
             int next = layoutFrom(pen, w + i, 1, 0, &end, fixed);
-            if (used == TEXT_LINE_MAX || end > limit) { // word longer than a line: break it
+            if (used == TEXT_LINE_MAX || end > TEXT_PIXELS) { // word longer than a line: break it
                 storeLine(line, used, fixed);
                 used = 0;
-                pen = lineMargin(fixed);
+                pen = 0;
                 if (lineCount >= TEXT_MAX_LINES)
                     break;
                 next = layoutFrom(pen, w + i, 1, 0, &end, fixed);

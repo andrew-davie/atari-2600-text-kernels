@@ -14,15 +14,15 @@ player sprites (and, with 32 columns, missile 0). Two kernels, chosen at build t
 
 32 columns, proportional:
 
-![Desiderata, proportional, 32-column kernel](doc/screenshot-32-proportional.png)
+![Jabberwocky, proportional, 32-column kernel](doc/screenshot-32-proportional.png)
 
 32 columns, fixed-width:
 
-![Desiderata, fixed-width, 32-column kernel](doc/screenshot-32-fixed.png)
+![Jabberwocky, fixed-width, 32-column kernel](doc/screenshot-32-fixed.png)
 
 40 columns (always fixed-width):
 
-![Desiderata, fixed-width, 40-column kernel](doc/screenshot-40-fixed.png)
+![Jabberwocky, fixed-width, 40-column kernel](doc/screenshot-40-fixed.png)
 
 (Each kernel draws half the pixels on alternate frames; these screenshots
 combine two consecutive frames, as the eye does.)
@@ -84,7 +84,7 @@ Which one is used:
 | `source/text40.inc`, `text40cols.h` | generated: the two scanline templates and the width they give |
 | `source/font.txt` | the font as editable pixel art: each glyph's width is its art's width, followed by a 1-pixel spacer unless flagged `nospace`; every character also has a `fixed` block, its 3-pixel fixed-width version (`tools/make_font.py import-fixed` takes them from PlusCart's `font.c`) |
 | `source/font.h` | generated from font.txt by `tools/make_font.py` |
-| `source/desiderata.h` | the text shown |
+| `source/jabberwocky.h` | the text shown |
 | `source/joystick.h` | macros that decode the joystick and console switches |
 | `source/vcsLib/` | Zack Scolaro's vcsLib: the cartridge's interface to the 6507 |
 | `source/tools/gen40.py` | generates the templates from a plan of strobes |
@@ -184,4 +184,4 @@ the TIA output is complete.
 
 The font and the kernel's lineage are from the PlusCart firmware
 (https://github.com/Al-Nafuur/United-Carts-of-Atari). vcsLib is by Zack
-Scolaro. Desiderata is by Max Ehrmann, 1927.
+Scolaro. Jabberwocky is by Lewis Carroll, 1871.
