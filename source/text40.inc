@@ -5,14 +5,16 @@
 // each store's pixel position in store order; a negative entry -1-x is a
 // store in this line for the next glyph line (its pixels come from there).
 
-#define STORES40 10
+#define STORES40 11
 #define TEMPLATES40 2
 #define TEMPLATE_INDEX(line, parity) (parity)
-static const int startPos40[2][2] = {{144, 105}, {72, 153}}; // P0, P1 positions before the first line, per parity
+static const int startPos40[2][2] = {{144, 105}, {73, 153}}; // P0, P1 positions before the first line, per parity
 static const int startNusiz40[2][2] = {{3, 3}, {3, 3}};
+#define BALL40 256 // a table entry BALL40 is the ball's enable store
+static const int ballFrom40[TEMPLATES40] = {110, 38}; // a ball from here is lit by its own line's store, one left of it by the line before's
 static const int tables40[TEMPLATES40][STORES40] = {
-    {-1, 16, 144, 24, 40, 56, 81, 97, 121, 137},
-    {72, 88, 104, 9, 33, 49, 65, 112, 128, 153},
+    {-1, 16, 144, 24, 40, 56, 81, 97, 121, 137, 256},
+    {73, 89, 105, 9, 33, 49, 65, 112, 128, 153, 256},
 };
 
 // template 0
@@ -33,11 +35,11 @@ static inline void template0(const uint8_t *g) {
     vcsNop2();
     vcsWrite3(GRP1, g[7]);         // @53 P1 copy at x=97
     vcsSta3(RESPONE);              // @56 strobe
-    vcsWrite3(GRP1, g[8]);         // @59 P1 copy at x=121
-    vcsWrite3(GRP0, g[2]);         // @62 P0 copy at x=144
+    vcsWrite3(ENABL, g[10]);       // @59 ball: this line from x=110, else the next
+    vcsWrite3(GRP1, g[8]);         // @62 P1 copy at x=121
     vcsNop2();
     vcsWrite3(GRP1, g[9]);         // @67 P1 copy at x=137
-    vcsJmp3();
+    vcsWrite3(GRP0, g[2]);         // @70 P0 copy at x=144
     vcsWrite3(GRP0, g[0]);         // @73 P0 copy at x=0 (next line)
     vcsJmp3();
 }
@@ -45,21 +47,20 @@ static inline void template0(const uint8_t *g) {
 // template 1
 static inline void template1(const uint8_t *g) {
     vcsWrite3(GRP1, g[3]);         // @3 P1 copy at x=9
-    vcsWrite3(GRP0, g[0]);         // @6 P0 copy at x=72
+    vcsWrite3(GRP0, g[0]);         // @6 P0 copy at x=73
     vcsJmp3();
     vcsNop2n(7);
     vcsSta3(RESPONE);              // @26 strobe
     vcsWrite3(GRP1, g[4]);         // @29 P1 copy at x=33
     vcsSta3(RESPONE);              // @32 strobe
-    vcsNop2();
-    vcsWrite3(GRP1, g[5]);         // @37 P1 copy at x=49
-    vcsNop2();
-    vcsWrite3(GRP1, g[6]);         // @42 P1 copy at x=65
-    vcsNop2();
+    vcsWrite3(ENABL, g[10]);       // @35 ball: this line from x=38, else the next
+    vcsWrite3(GRP1, g[5]);         // @38 P1 copy at x=49
+    vcsJmp3();
+    vcsWrite3(GRP1, g[6]);         // @44 P1 copy at x=65
     vcsWrite3(GRP1, g[7]);         // @47 P1 copy at x=112
-    vcsWrite3(GRP0, g[1]);         // @50 P0 copy at x=88
+    vcsWrite3(GRP0, g[1]);         // @50 P0 copy at x=89
     vcsSta3(RESPONE);              // @53 strobe
-    vcsWrite3(GRP0, g[2]);         // @56 P0 copy at x=104
+    vcsWrite3(GRP0, g[2]);         // @56 P0 copy at x=105
     vcsNop2n(2);
     vcsWrite3(GRP1, g[8]);         // @63 P1 copy at x=128
     vcsSta3(RESPONE);              // @66 strobe

@@ -6,9 +6,9 @@
 
 // A text screen drawn with the two player sprites by the ARM, which supplies
 // the 6507's instruction stream through vcsLib. Two kernels, chosen by
-// TEXT_WIDE in text.h:
+// TEXT_COLUMNS in text.h:
 //
-// 32 columns (TEXT_WIDE 0, the default): the PlusCart menu kernel (PlusCart.asm
+// 32 columns: the PlusCart menu kernel (PlusCart.asm
 // and cartridge_firmware.c in https://github.com/Al-Nafuur/United-Carts-of-Atari).
 // Both players show three close copies and P0 is re-strobed mid-line; two
 // scanline patterns, A and B, each draw half the 16 eight-pixel character
@@ -17,16 +17,21 @@
 // cannot draw three pixel columns; here missile 0 draws them (see the 32
 // column packer and lineA), which the bus-stuffed stores make room for.
 //
-// 40 columns (TEXT_WIDE 1): each frame runs one generated scanline template
+// 40 columns: each frame runs one generated scanline template
 // (tools/gen40.py) for every glyph line, a cycle-counted stream of strobes and
 // bus-stuffed stores drawing 10 sprite copies, each showing the 8 pixels of
 // the row bitmap from its own position; the two frames' templates between
-// them cover the 160 pixels, except 9 they never draw (gaps where copies do
+// them cover the 160 pixels, except 7 they never draw (gaps where copies do
 // not quite meet), which fixed-width text keeps on its blank gap columns.
+// For proportional text (not built: 40 columns are fixed-width, see
+// BALL_FILL40) the ball can light those: a ball line before each row parks it
+// on the gaps that row's text uses (see chooseBalls), and an ENABL store in
+// each template lights it line by line. 152 stays dark.
 //
-// Either way text is laid out in pixels, proportional (each glyph its own
-// width, from font.txt) or fixed-width (4-pixel cells), chosen per text and
-// switchable between paragraphs by a marker in the body.
+// Either way text is laid out in pixels: fixed-width (4-pixel cells), or with
+// 32 columns and TEXT_LAYOUT_PROPORTIONAL proportional too (each glyph its own
+// width, from font.txt), chosen per text and switchable between paragraphs by
+// a marker in the body.
 
 #define ROW_LINES (FONT_HEIGHT + 1) // glyph lines plus the hand-over line between rows
 
@@ -77,8 +82,8 @@ static int textFrame = 0;
 // pen, which moves on its width and then FONT_GAP, unless the glyph is
 // flagged FONT_NOSPACE (punctuation that is followed by a space anyway).
 // Fixed-width: FIXED_CELL pixels a character, the glyph FIXED_INSET in from
-// the cell's left (the gap column first, as the PlusCart menu), using its
-// narrow version if it has one and otherwise its left 3 columns.
+// the cell's left (the gap column first, as the PlusCart menu), drawn from
+// the font's fixed-width set (fontFixed[], 3 columns a character).
 
 #define MARGIN 1      // proportional: pixels before the first glyph and after the last
 #define FIXED_CELL 4
@@ -91,12 +96,11 @@ static inline const Glyph *glyph(char c) {
     return &font[c - FONT_FIRST];
 }
 
-// the art to draw for a character: fixed-width text prefers the narrow version
+// the art to draw for a character: each layout has its own set
 static inline const Glyph *glyphArt(char c, bool fixed) {
-    const Glyph *g = glyph(c);
-    if (fixed && g->narrow)
-        g = &fontNarrow[g->narrow - 1];
-    return g;
+    if (c < FONT_FIRST || c > FONT_LAST)
+        c = ' ';
+    return fixed ? &fontFixed[c - FONT_FIRST] : &font[c - FONT_FIRST];
 }
 
 static inline int lineMargin(bool fixed) { return fixed ? 0 : MARGIN; }
@@ -110,18 +114,7 @@ static int layoutFrom(int pen, const char *s, int n, uint8_t *x, int *end, bool 
     int e = pen;
     for (int i = 0; i != n && s[i]; i++) {
         int px;
-        if (fixed && (s[i] == 'i' || s[i] == ' ')) {
-            // the exceptions to fixed pitch: 'i' and the space take 2 pixels
-            px = pen + FIXED_INSET;
-            e = px + 1;
-            pen += 2;
-        } else if (fixed && !glyph(s[i])->narrow && glyph(s[i])->width > FIXED_WIDTH) {
-            // a wide glyph with no narrow version (m) keeps its width: its gap,
-            // then all its columns
-            px = pen + FIXED_INSET;
-            e = px + glyph(s[i])->width;
-            pen = e;
-        } else if (fixed) {
+        if (fixed) {
             px = pen + FIXED_INSET;
             e = px + FIXED_WIDTH;
             pen += FIXED_CELL;
@@ -189,7 +182,7 @@ void textSet(const char *header, const char *body, int mode) {
         len++;
     }
     headerLine[len] = 0;
-    bool fixed = mode == TEXT_FIXED;
+    bool fixed = mode == TEXT_FIXED || !TEXT_PROPORTIONAL_OK;
     headerFixed = fixed;
 
     // word wrap: fill each line with as many whole words as fit its pixels,
@@ -222,7 +215,7 @@ void textSet(const char *header, const char *body, int mode) {
             if (used)
                 storeLine(line, used, fixed);
             used = 0;
-            fixed = *p == TEXT_MARK_FIXED[0];
+            fixed = *p == TEXT_MARK_FIXED[0] || !TEXT_PROPORTIONAL_OK;
             pen = lineMargin(fixed);
             limit = TEXT_PIXELS - lineMargin(fixed);
             p++;
@@ -301,13 +294,49 @@ void textSet(const char *header, const char *body, int mode) {
 // them with a pointer one past the end, a constant the loader relocates, and
 // Gopher2600's ELF loader silently drops a relocation outside the memory it
 // maps. Without the slack, a buffer ending the last section breaks the loop.
+//
+// The ball's plans sit there too (see chooseBalls): per template and gap, how
+// a ball line parks it, worked out once (packing must fit in the overblank and
+// the kernel has no time between stores); per template, phase and row, the
+// plan, the ball's enable for the row's first line if the ball line carries
+// it, and the enable store's byte for each line; and per template and row
+// the phase this frame shows, copied into place before the kernel.
+struct BallOp {
+    uint8_t c, reg;
+    uint8_t jmp, nops; // the padding before it: a jump if set, then nops NOPs
+};
+struct BallPlan {
+    uint8_t x, hm, n; // n 0: the ball line cannot park the ball here
+    BallOp ops[5];
+};
+struct BallRow {
+    uint8_t plan, first;
+};
+// Only proportional text puts pixels on the gaps: fixed-width cells start on
+// multiples of 4, so their blank column covers every gap. Without
+// proportional text the ball is never planned or shown, and plain hand-over
+// lines run between the rows.
+#define BALL_FILL40 TEXT_PROPORTIONAL_OK
+#define BALL_PHASES 3 // up to 6 gaps, one per frame each, over a row's cycle of frame pairs
 NO_INIT static struct {
     uint8_t rows[TEMPLATES40][TEXT_ROWS][FONT_HEIGHT + 1][STORES40];
     uint8_t preRow[TEMPLATES40][STORES40]; // the hand-over line before the first row
+    BallPlan ballPlans[TEMPLATES40][16];
+    BallRow ball[TEMPLATES40][TEXT_ROWS]; // this frame's
+    BallRow phaseBall[TEMPLATES40][BALL_PHASES][TEXT_ROWS];
+    uint8_t phaseBytes[TEMPLATES40][BALL_PHASES][TEXT_ROWS][FONT_HEIGHT + 1];
+    uint8_t phasePre[TEMPLATES40][BALL_PHASES]; // the line before the first row's
+    uint8_t phases[TEXT_ROWS];                   // each row's cycle, 1 to BALL_PHASES
     uint8_t slack[(FONT_HEIGHT + 1) * STORES40];
 } packed40;
 static auto &rows40 = packed40.rows;
 static auto &preRow40 = packed40.preRow;
+static auto &ballPlans40 = packed40.ballPlans;
+static auto &ball40 = packed40.ball;
+static auto &phaseBall40 = packed40.phaseBall;
+static auto &phaseBytes40 = packed40.phaseBytes;
+static auto &phasePre40 = packed40.phasePre;
+static auto &phases40 = packed40.phases;
 
 #endif
 
@@ -329,16 +358,15 @@ static void rowBits(const char *text, bool fixed, RowBits bits) {
         if (text[c] == '\t' || text[c] == ' ')
             continue;
         const Glyph *g = glyphArt(text[c], fixed);
-        unsigned mask = 0xFF;
         int px = TEXT_ORIGIN + penX[c];
-        if (text[c] == ',' && px > 0)
+        if (!fixed && text[c] == ',' && px > 0)
             px--; // drawn a pixel left, into the gap after the previous glyph; spacing unchanged
         int byte = px >> 3, bit = px & 7;
         if (byte >= ROW_BYTES)
             continue;
         bool spill = bit && byte + 1 < ROW_BYTES;
         for (int line = 0; line < FONT_HEIGHT; line++) {
-            unsigned v = g->rows[line] & mask;
+            unsigned v = g->rows[line];
             if (!v)
                 continue;
             bits[line][byte] |= v >> bit;
@@ -378,6 +406,10 @@ static const char *rowText(int r, bool *fixed) {
 // left to the even template that stray pixel is always dark.
 static uint8_t drawMask[TEMPLATES40][ROW_BYTES];
 
+// the pixels no copy draws on either frame, which only the ball can light
+static uint8_t gaps40[16];
+static int gapCount40;
+
 static void makeDrawMasks() {
     uint8_t taken[ROW_BYTES] = {0};
     for (int t = 0; t < TEMPLATES40; t++) {
@@ -386,6 +418,8 @@ static void makeDrawMasks() {
             int x = tables40[t][i];
             if (x < 0)
                 x = -1 - x;
+            if (x >= BALL40)
+                continue; // the ball lights a pixel no copy reaches
             for (int p = x; p < x + 8 && p < 160; p++)
                 mine[p >> 3] |= 0x80 >> (p & 7);
         }
@@ -394,12 +428,178 @@ static void makeDrawMasks() {
             taken[i] |= mine[i];
         }
     }
+    gapCount40 = 0;
+    for (int p = 0; p < 160 && gapCount40 < 16; p++)
+        if (!(taken[p >> 3] & (0x80 >> (p & 7))))
+            gaps40[gapCount40++] = p;
 }
 
+// The ball, per template and row: a ball line before each row (in place of
+// the hand-over line) parks it at x for the row, with a strobe completing at
+// cycle c and a late HMOVE moving it hm's way. When the template's enable
+// store comes after the ball (x below ballFrom40) each line's store lights
+// the next line's ball, so the ball line carries the row's first ('first').
+
+// A ball line, after the stores that blank its own copies (done by cycle
+// 15): the ball's strobe at c, its enable for the next line at c + 3 if
+// needed, P1's last strobe as the template leaves it, and an HMOVE that,
+// that late in the line, moves the ball left by max(0, HMBL + shift) (HMBL
+// as -8..7) and the players, at HMP $80, not at all (measured in
+// Gopher2600). The even template's last store, GRP0 for the next line's
+// copy at pixel 0, follows the HMOVE.
+static const uint8_t ballHmove40[2] = {71, 69};
+static const uint8_t ballShift40[2] = {6, 5};
+static const uint8_t ballP1Strobe40[2] = {56, 72};
+
+// the ball line's operations after cycle 15, in cycle order; false if they
+// do not fit (overlap, a 1-cycle gap, or past the HMOVE)
+static int ballOps(int t, int c, bool first, BallOp *ops) {
+    int n = 0;
+    ops[n++] = {(uint8_t)c, RESBL, 0, 0};
+    if (first)
+        ops[n++] = {(uint8_t)(c + 3), ENABL, 0, 0};
+    int h = ballHmove40[t], s = ballP1Strobe40[t];
+    if (s < h) {
+        int i = n++;
+        for (; i > 0 && ops[i - 1].c > s; i--)
+            ops[i] = ops[i - 1];
+        ops[i] = {(uint8_t)s, RESPONE, 0, 0};
+        ops[n++] = {(uint8_t)h, HMOVE, 0, 0};
+    } else {
+        ops[n++] = {(uint8_t)h, HMOVE, 0, 0};
+        ops[n++] = {(uint8_t)s, RESPONE, 0, 0};
+    }
+    int cyc = 15;
+    for (int i = 0; i < n; i++) {
+        int gap = ops[i].c - 3 - cyc;
+        if (gap < 0 || gap == 1)
+            return 0;
+        ops[i].jmp = gap & 1;
+        ops[i].nops = (gap - 3 * (gap & 1)) / 2;
+        cyc = ops[i].c;
+    }
+    return n;
+}
+
+// how template t's ball line parks the ball at x (n 0 if it cannot)
+static void planBall(int t, int x, BallPlan &b) {
+    int k = ballShift40[t];
+    b.x = x;
+    b.n = 0;
+    for (int c = (x + 64 + 2) / 3;; c++) {
+        int m = 3 * c - 64 - x; // pixels to move left
+        if (m > 7 + k)
+            return;
+        int n = ballOps(t, c, x < ballFrom40[t], b.ops);
+        if (!n)
+            continue;
+        b.n = n;
+        b.hm = m ? ((m - k) & 15) << 4 : 0x80;
+        return;
+    }
+}
+
+static inline bool pixelOn(const uint8_t *bits, int x) { return (bits[x >> 3] << (x & 7)) & 0x80; }
+
+// Choose a row's balls. Each frame's ball lights one gap per row, and a gap
+// lit on one frame in two matches the text. A row whose text uses at most
+// two of the gaps the ball lines reach gets them that way. A row that uses
+// more cycles through phases, one per pair of frames: with N gaps, (N + 1) / 2
+// phases (at most BALL_PHASES), every gap lit on at least one of them, the
+// spare frames going to the gaps the row uses most, never more than one frame
+// in two. A gap lit less often looks dimmer and flickers, but shows.
+static void chooseBalls(const RowBits bits, int row) {
+    int count[16], order[16], n = 0;
+    for (int i = 0; i < gapCount40; i++) {
+        count[i] = 0;
+        for (int line = 0; line < FONT_HEIGHT; line++)
+            count[i] += pixelOn(bits[line], gaps40[i]);
+        if (count[i] && (ballPlans40[0][i].n || ballPlans40[1][i].n))
+            order[n++] = i;
+    }
+    // the most used first; a gap only one template reaches before its peers
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0; j--) {
+            int a = order[j - 1], b = order[j];
+            bool aOne = !ballPlans40[0][a].n || !ballPlans40[1][a].n;
+            bool bOne = !ballPlans40[0][b].n || !ballPlans40[1][b].n;
+            if (count[a] > count[b] || (count[a] == count[b] && aOne >= bOne))
+                break;
+            order[j - 1] = b;
+            order[j] = a;
+        }
+    int phases = n <= 2 ? 1 : (n + 1) / 2;
+    if (phases > BALL_PHASES)
+        phases = BALL_PHASES;
+    int slot[TEMPLATES40][BALL_PHASES], uses[16] = {0};
+    for (int t = 0; t < TEMPLATES40; t++)
+        for (int p = 0; p < BALL_PHASES; p++)
+            slot[t][p] = -1;
+    // a free slot for gap g: on template t if given, else on either
+    auto take = [&](int g, int onlyT) {
+        for (int p = 0; p < phases; p++)
+            for (int t = 0; t < TEMPLATES40; t++) {
+                if ((onlyT >= 0 && t != onlyT) || slot[t][p] >= 0 || !ballPlans40[t][g].n)
+                    continue;
+                slot[t][p] = g;
+                uses[g]++;
+                return t;
+            }
+        return -1;
+    };
+    // every gap once, those only one template reaches first
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < n; i++) {
+            int g = order[i];
+            bool one = !ballPlans40[0][g].n || !ballPlans40[1][g].n;
+            if (one == (pass == 0) && !uses[g])
+                take(g, -1);
+        }
+    // then the spare frames, most used gap first, keeping each gap on one
+    // template (lit every other frame) where it can
+    for (int i = 0; i < n; i++) {
+        int g = order[i];
+        while (uses[g] < phases) {
+            int home = -1;
+            for (int t = 0; t < TEMPLATES40 && home < 0; t++)
+                for (int p = 0; p < phases; p++)
+                    if (slot[t][p] == g)
+                        home = t;
+            if (take(g, home) < 0 && take(g, -1) < 0)
+                break;
+        }
+    }
+    phases40[row] = phases;
+    for (int t = 0; t < TEMPLATES40; t++) {
+        int idle = 0; // a ball line for a slot with nothing to light still parks the ball somewhere
+        while (!ballPlans40[t][idle].n)
+            idle++;
+        for (int p = 0; p < phases; p++) {
+            int g = slot[t][p];
+            BallRow &b = phaseBall40[t][p][row];
+            b.plan = g >= 0 ? g : idle;
+            b.first = g >= 0 && gaps40[g] < ballFrom40[t] && pixelOn(bits[0], gaps40[g]) ? 2 : 0;
+            if (g < 0)
+                b.plan |= 0x80; // dark
+        }
+    }
+}
+
+// the ball's enable byte for a line in phase p (0 when the slot is dark)
+static inline uint8_t ballByte(int t, const BallRow &b, const uint8_t *own, const uint8_t *next) {
+    if (b.plan & 0x80)
+        return 0;
+    int x = gaps40[b.plan];
+    return pixelOn(x >= ballFrom40[t] ? own : next, x) ? 2 : 0;
+}
+
+// A store's byte: a copy's 8 pixels.
 static void packLine40(uint8_t *out, int t, const uint8_t *own, const uint8_t *next) {
     for (int i = 0; i < STORES40; i++) {
         int x = tables40[t][i];
-        if (x >= 0)
+        if (x == BALL40)
+            out[i] = 0; // the ball's, put in place each frame (selectBalls)
+        else if (x >= 0)
             out[i] = window(own, x) & window(drawMask[t], x);
         else
             out[i] = window(next, -1 - x) & window(drawMask[t], -1 - x);
@@ -407,12 +607,33 @@ static void packLine40(uint8_t *out, int t, const uint8_t *own, const uint8_t *n
 }
 
 // pack a row: its glyph lines, then the hand-over line that leads into the
-// next row's first line
+// next row's first line (the ball line takes its stores for the next line);
+// the ball's enable bytes per phase, put in place each frame (selectBalls)
 static void packRow40(const RowBits bits, const uint8_t *nextFirst, int row) {
     for (int t = 0; t < TEMPLATES40; t++) {
         for (int line = 0; line < FONT_HEIGHT; line++)
             packLine40(rows40[t][row][line], t, bits[line], bits[line + 1]);
         packLine40(rows40[t][row][FONT_HEIGHT], t, bits[FONT_HEIGHT], nextFirst);
+        for (int p = 0; BALL_FILL40 && p < phases40[row]; p++)
+            for (int line = 0; line <= FONT_HEIGHT; line++)
+                phaseBytes40[t][p][row][line] = ballByte(t, phaseBall40[t][p][row], bits[line],
+                                                         line < FONT_HEIGHT ? bits[line + 1] : nextFirst);
+    }
+}
+
+// the store index of each template's ball enable
+static int ballStore40[TEMPLATES40];
+
+// This frame's ball for each row: the phase of its cycle for the frame pair.
+static void selectBalls(int t, int pair) {
+    for (int r = 0; r < TEXT_ROWS; r++) {
+        int p = pair % phases40[r];
+        ball40[t][r] = phaseBall40[t][p][r];
+        ball40[t][r].plan &= 0x7F;
+        for (int line = 0; line <= FONT_HEIGHT; line++)
+            rows40[t][r][line][ballStore40[t]] = phaseBytes40[t][p][r][line];
+        if (r == 0)
+            preRow40[t][ballStore40[t]] = phasePre40[t][p];
     }
 }
 
@@ -421,6 +642,13 @@ static void packScreen() {
     static bool masksMade = false;
     if (!masksMade) {
         makeDrawMasks();
+        for (int t = 0; t < TEMPLATES40; t++) {
+            for (int i = 0; BALL_FILL40 && i < gapCount40; i++)
+                planBall(t, gaps40[i], ballPlans40[t][i]);
+            for (int i = 0; i < STORES40; i++)
+                if (tables40[t][i] == BALL40)
+                    ballStore40[t] = i;
+        }
         masksMade = true;
     }
 
@@ -431,13 +659,20 @@ static void packScreen() {
     bool fixed;
     const char *text = rowText(0, &fixed);
     rowBits(text, fixed, cur);
-    for (int t = 0; t < TEMPLATES40; t++)
-        packLine40(preRow40[t], t, cur[FONT_HEIGHT], cur[0]); // blank, leading into the header
+    if (BALL_FILL40)
+        chooseBalls(cur, 0);
+    for (int t = 0; t < TEMPLATES40; t++) { // blank, leading into the header
+        packLine40(preRow40[t], t, cur[FONT_HEIGHT], cur[0]);
+        for (int p = 0; BALL_FILL40 && p < phases40[0]; p++)
+            phasePre40[t][p] = ballByte(t, phaseBall40[t][p][0], cur[FONT_HEIGHT], cur[0]);
+    }
 
     for (int r = 0; r < TEXT_ROWS; r++) {
         if (r + 1 < TEXT_ROWS) {
             text = rowText(r + 1, &fixed);
             rowBits(text, fixed, next);
+            if (BALL_FILL40)
+                chooseBalls(next, r + 1);
         } else
             rowBits("", false, next); // nothing after the last row
         packRow40(cur, next[0], r);
@@ -577,12 +812,45 @@ static void handOverLine40(int row, int parity) {
 }
 
 // a plain line: the wrap-round copies from the previous line draw nothing
+// a ball line: blank, it parks the ball for the next row (see ballOps) and
+// does the template's stores for the next row's first line
+static void ballLine40(int row, int parity) {
+    int t = TEMPLATE_INDEX(0, parity);
+    const BallPlan &b = ballPlans40[t][ball40[t][row].plan];
+    uint8_t first = ball40[t][row].first;
+    const uint8_t *g = rows40[t][row - 1][FONT_HEIGHT];
+    const BallOp *ops = b.ops;
+    int n = b.n;
+    vcsWrite3(GRP0, 0);    // 3
+    vcsWrite3(GRP1, 0);    // 6
+    vcsWrite3(ENABL, 0);   // 9
+    vcsWrite3(HMBL, b.hm); // 12
+    vcsJmp3();             // 15
+    for (int i = 0; i < n; i++) {
+        const BallOp &op = ops[i];
+        if (op.jmp)
+            vcsJmp3();
+        if (op.nops)
+            vcsNop2n(op.nops);
+        if (op.reg == ENABL)
+            vcsWrite3(ENABL, first);
+        else
+            vcsSta3(op.reg);
+    }
+    if (t == 0) {
+        static_assert(TEMPLATES40 == 2, "ball lines are written for frame40's two templates");
+        vcsWrite3(GRP0, g[0]); // 74: the even template's store 0 is GRP0 for the next line's pixel 0
+        vcsNop2();             // 76
+    } else
+        vcsNop2n(2); // 76
+}
+
 static void clearLine40() {
-    vcsWrite3(GRP0, 0); // 3
-    vcsWrite3(GRP1, 0); // 6
-    vcsJmp3();          // 9
-    vcsJmp3();          // 12
-    vcsNop2n(32);       // 76
+    vcsWrite3(GRP0, 0);  // 3
+    vcsWrite3(GRP1, 0);  // 6
+    vcsWrite3(ENABL, 0); // 9
+    vcsJmp3();           // 12
+    vcsNop2n(32);        // 76
 }
 
 void textKernel() {
@@ -596,7 +864,10 @@ void textKernel() {
     uint8_t headerCol = ntsc ? NTSC_HEADER : PAL_HEADER;
     uint8_t headerTextCol = ntsc ? NTSC_HEADER_TEXT : PAL_HEADER_TEXT;
 
-    int parity = textFrame++ & 1; // which template this frame draws with
+    int parity = textFrame & 1; // which template this frame draws with
+    if (BALL_FILL40)
+        selectBalls(TEMPLATE_INDEX(0, parity), textFrame >> 1);
+    textFrame++;
 
     vcsEndOverblank();
     vcsSta3(WSYNC);
@@ -618,30 +889,55 @@ void textKernel() {
     vcsWrite5(GRP1, 0);                         // 50
     vcsJmp3();                                  // 53
     vcsJmp3();                                  // 56
-    vcsNop2n(10);                               // 76
+    vcsWrite5(ENAM0, 0);                        // 61
+    vcsWrite5(ENAM1, 0);                        // 66
+    vcsWrite5(ENABL, 0);                        // 71
+    vcsNop2();                                  // 73
+    vcsJmp3();                                  // 76
 
-    // Line 2: park the players where this frame's template expects them. A
-    // strobe completing c cycles into the line parks the player at 3c - 63;
-    // both strobes come at cycle 23 or later, so the line's jumps go first.
+    // Line 2: park the players and the ball where this frame's template
+    // expects them. A strobe completing c cycles into the line parks a player
+    // at 3c - 63 and the ball at 3c - 64; line 3's HMOVE moves each the
+    // pixels on (0 to 2) the strobe cannot reach. The strobes come at cycle
+    // 24 or later, after the jumps and the motion registers.
     {
-        const int *startPos = startPos40[parity];
-        int c0 = (startPos[0] + 63) / 3, c1 = (startPos[1] + 63) / 3;
-        int first = c0 < c1 ? c0 : c1, second = c0 < c1 ? c1 : c0;
+        struct {
+            int c, fine;
+            uint8_t res;
+        } s[3];
+        for (int p = 0; p < 2; p++) {
+            int pos = startPos40[parity][p];
+            s[p].c = (pos + 63) / 3;
+            s[p].fine = pos - (3 * s[p].c - 63);
+            s[p].res = p ? RESPONE : RESP0;
+        }
+        int bx = BALL_FILL40 ? gaps40[ball40[TEMPLATE_INDEX(0, parity)][0].plan] : gaps40[0]; // dark if unused
+        s[2].c = (bx + 64) / 3;
+        s[2].fine = bx - (3 * s[2].c - 64);
+        s[2].res = RESBL;
+        for (int i = 1; i < 3; i++) // in cycle order
+            for (int j = i; j > 0 && s[j].c < s[j - 1].c; j--) {
+                auto tmp = s[j];
+                s[j] = s[j - 1];
+                s[j - 1] = tmp;
+            }
         vcsJmp3();
-        vcsJmp3();
-        int cyc = 6;
-        for (int target = first;; target = second) {
-            int gap = target - 3 - cyc;
+        vcsJmp3(); // 6
+        for (int i = 0; i < 3; i++) {
+            uint8_t hm = s[i].res == RESP0 ? HMP0 : s[i].res == RESPONE ? HMP1 : HMBL;
+            vcsWrite5(hm, ((16 - s[i].fine) & 15) << 4); // right by fine
+        } // 21
+        int cyc = 21;
+        for (int i = 0; i < 3; i++) {
+            int gap = s[i].c - 3 - cyc;
             if (gap & 1) {
                 vcsJmp3();
                 gap -= 3;
             }
             for (; gap > 0; gap -= 2)
                 vcsNop2();
-            vcsSta3((target == c0) ? RESP0 : RESPONE);
-            cyc = target;
-            if (target == second)
-                break;
+            vcsSta3(s[i].res);
+            cyc = s[i].c;
         }
         int gap = 76 - cyc;
         if (gap & 1) {
@@ -654,21 +950,29 @@ void textKernel() {
 
     // Line 3: colours; A, X and Y loaded with $FF for the bus-stuffed stores
     // (nothing in the kernel changes them again); the picture on at the end.
-    vcsWrite5(REFP0, 0);              // 5
-    vcsWrite5(REFP1, 0);              // 10
-    vcsWrite5(COLUPF, 0);             // 15
-    vcsWrite5(COLUBK, headerCol);     // 20
-    vcsWrite5(COLUP0, headerTextCol); // 25
-    vcsWrite5(COLUP1, headerTextCol); // 30
-    vcsLdaForBusStuff2();             // 32
-    vcsLdxForBusStuff2();             // 34
-    vcsLdyForBusStuff2();             // 36
-    vcsNop2n(16);                     // 68
+    vcsSta3(HMOVE);                   // 3
+    vcsWrite5(REFP0, 0);              // 8
+    vcsWrite5(REFP1, 0);              // 13
+    vcsWrite5(COLUPF, headerTextCol); // 18: the ball
+    vcsWrite5(COLUBK, headerCol);     // 23
+    vcsWrite5(COLUP0, headerTextCol); // 28
+    vcsWrite5(COLUP1, headerTextCol); // 33
+    vcsLdaForBusStuff2();             // 35
+    vcsLdxForBusStuff2();             // 37
+    vcsLdyForBusStuff2();             // 39
+    vcsJmp3();                        // 42
+    vcsNop2n(13);                     // 68
     vcsWrite5(VBLANK, 0);             // 73
     vcsJmp3();                        // 76
 
     // the visible lines: blank ones, the hand-over line into the header, the header row
-    for (int i = 0; i < PAD_TOP - 1; i++) {
+    // players at HMP $80 for the ball lines' HMOVEs (see ballOps)
+    vcsWrite3(HMP0, 0x80); // 3
+    vcsWrite3(HMP1, 0x80); // 6
+    vcsJmp3();             // 9
+    vcsJmp3();             // 12
+    vcsNop2n(32);          // 76
+    for (int i = 1; i < PAD_TOP - 1; i++) {
         vcsJmp3();
         vcsJmp3();
         vcsNop2n(35); // 76
@@ -678,20 +982,28 @@ void textKernel() {
 
     // the gap under the header, in the body colours, then the header's
     // hand-over line so its tail stores land just before the first body row
-    vcsWrite5(COLUBK, backCol); // 5
-    vcsWrite5(COLUP0, textCol); // 10
-    vcsWrite5(COLUP1, textCol); // 15
-    vcsWrite3(GRP0, 0);         // 18
-    vcsWrite3(GRP1, 0);         // 21
-    vcsJmp3();                  // 24
-    vcsNop2n(26);               // 76
+    vcsWrite3(GRP0, 0);         // 3: before the copy that wraps to pixel 0
+    vcsWrite3(GRP1, 0);         // 6
+    vcsWrite3(ENABL, 0);        // 9
+    vcsWrite5(COLUBK, backCol); // 14
+    vcsWrite5(COLUP0, textCol); // 19
+    vcsWrite5(COLUP1, textCol); // 24: P1 and the ball are blank by now
+    vcsWrite5(COLUPF, textCol); // 29
+    vcsJmp3();                  // 32
+    vcsNop2n(22);               // 76
     for (int i = 1; i < HEADER_GAP; i++)
         clearLine40();
-    handOverLine40(0, parity);
+    if (BALL_FILL40)
+        ballLine40(1, parity);
+    else
+        handOverLine40(0, parity);
 
     for (int r = 1; r < TEXT_ROWS; r++) {
         drawRow40(r, parity);
-        handOverLine40(r, parity);
+        if (r + 1 < TEXT_ROWS && BALL_FILL40)
+            ballLine40(r + 1, parity);
+        else
+            handOverLine40(r, parity);
     }
 
     for (int i = 0; i < PAD_BOTTOM; i++)

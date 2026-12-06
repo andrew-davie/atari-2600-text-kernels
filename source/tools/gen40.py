@@ -42,7 +42,8 @@ PRESETS = {
     'frame40': dict(mode='frame',
                     cycles=[[{0: [], 1: [('d', 24), ('d', 81), ('s', 105)]}],
                             [{0: [], 1: [('d', 33), ('s', 96), ('d', 153)]}]],
-                    parked=[{0: (144, 3), 1: (105, 3)}, {0: (72, 3), 1: (153, 3)}]),
+                    parked=[{0: (144, 3), 1: (105, 3)}, {0: (73, 3), 1: (153, 3)}],
+                    balls=[32, 8]),
     'line34': dict(mode='line',
                    cycles=[[{0: [('s', 24), ('d', 51), ('s', 111), ('n', 3, 19), ('n', 3, 16), ('n', 2, 3)],
                              1: [('s', 6), ('s', 60), ('s', 120)]},
@@ -67,6 +68,13 @@ PRESET = 'frame40'
 MODE = PRESETS[PRESET]['mode']
 CYCLES = PRESETS[PRESET]['cycles']
 PARKED = PRESETS[PRESET]['parked']
+# per frame template, a ball the template has an enable store for
+# (searchfill40.py; frame40's P0 at 73 rather than 72 closes two more gaps).
+# The kernel moves the ball per row, so the position only places the store:
+# one store suits any position, lighting this line's ball if it comes after
+# the store, else the next line's.
+BALLS = PRESETS[PRESET].get('balls')
+BALL40 = 256 # table entry: the ball's enable store
 
 def cyc(P): return (P + 63) // 3
 def has_close(n): return n in (1, 3)
@@ -177,7 +185,7 @@ def copies_windows(drawn):
         out += lst
     return out
 
-def place(copies, fixed, n, greedy_only=False):
+def place(copies, fixed, n, greedy_only=False, budget=300000):
     period = PERIOD * n
     busy = {}
     for c, _, _ in fixed:
@@ -201,7 +209,7 @@ def place(copies, fixed, n, greedy_only=False):
             for y in ((x - 1) % period, (x + 1) % period):
                 if gap_bad(y): return True
         return False
-    budget = [300000]
+    budget = [budget]
     def dfs(k):
         budget[0] -= 1
         if budget[0] < 0: return False
@@ -247,6 +255,8 @@ def place_greedy(copies, fixed, n):
     except SystemExit:
         return None
 
+ballFrom = []  # per template, the first pixel its ball store lights on its own line
+
 def emit(tindex, copies, fixed, sol, n):
     period = PERIOD * n
     out, tables = [], []
@@ -260,7 +270,12 @@ def emit(tindex, copies, fixed, sol, n):
             if (c - 1) // PERIOD != ln: continue
             nxt = sol[i] < 0 or (c - 1) // PERIOD != cp['line']
             gi = len(table); table.append(-1 - cp['x'] if nxt else cp['x'])
-            ops[c - PERIOD * ln] = (f'vcsWrite3(GRP{cp["p"]}, g[{gi}]);', f'P{cp["p"]} copy at x={cp["x"]}' + (' (next line)' if nxt else ''))
+            if cp['p'] == 'BL':
+                table[-1] = BALL40
+                ballFrom.append(3 * c - 67)
+                ops[c - PERIOD * ln] = (f'vcsWrite3(ENABL, g[{gi}]);', f'ball: this line from x={3 * c - 67}, else the next')
+            else:
+                ops[c - PERIOD * ln] = (f'vcsWrite3(GRP{cp["p"]}, g[{gi}]);', f'P{cp["p"]} copy at x={cp["x"]}' + (' (next line)' if nxt else ''))
         t = tindex + ln
         out.append(f'// template {t}')
         out.append(f'static inline void template{t}(const uint8_t *g) {{')
@@ -309,6 +324,10 @@ if __name__ == '__main__':
         n = len(lines)
         drawn, st = run_cycle(lines, PARKED[ci] if PARKED else None)
         copies = copies_windows(drawn)
+        if BALLS:
+            # the ball's enable store: any time after last line's ball, before this one
+            b = BALLS[ci]
+            copies.append(dict(p='BL', x=b, line=0, start=68 + b, lo=68 + b + 1 - 228 * n, hi=68 + b))
         fixed = fixed_ops(lines)
         sol = place(copies, fixed, n)
         out, tables = emit(len(tabs), copies, fixed, sol, n)
@@ -335,6 +354,9 @@ if __name__ == '__main__':
         s0.append((e[0][0], e[1][0])); n0.append((e[0][1], e[1][1]))
     code.append('static const int startPos40[2][2] = {' + ', '.join(f'{{{a}, {b}}}' for a, b in s0) + '}; // P0, P1 positions before the first line, per parity')
     code.append('static const int startNusiz40[2][2] = {' + ', '.join(f'{{{a}, {b}}}' for a, b in n0) + '};')
+    if BALLS:
+        code.append(f'#define BALL40 {BALL40} // a table entry BALL40 is the ball\'s enable store')
+        code.append('static const int ballFrom40[TEMPLATES40] = {' + ', '.join(str(b) for b in ballFrom) + '}; // a ball from here is lit by its own line\'s store, one left of it by the line before\'s')
     code.append('static const int tables40[TEMPLATES40][STORES40] = {')
     for t in tabs:
         code.append('    {' + ', '.join(str(v) for v in list(t) + [0] * (maxstores - len(t))) + '},')

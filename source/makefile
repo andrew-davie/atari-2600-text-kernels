@@ -24,7 +24,9 @@ HEADERS = textdraw.h text.h text40.inc text40cols.h font.h desiderata.h joystick
 
 default: $(PROJECT).bin
 ifneq ($(GOPHER),)
-	$(GOPHER) -tv NTSC $(PROJECT).bin &
+	@killall -INT $(notdir $(GOPHER)) 2>/dev/null || true
+	nohup $(GOPHER) -tv NTSC $(PROJECT).bin >/dev/null 2>&1 &
+	@sleep 1
 endif
 
 # Built for the Cortex-M3 (ARMv7-M Thumb-2, soft float): the carts are
