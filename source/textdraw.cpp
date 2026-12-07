@@ -10,8 +10,59 @@
 
 #include "textdraw.h"
 
-#include "jabberwocky.h"
 #include "text.h"
+
+// The text shown: 1 Franklin's letter on the choice of a mistress, 2 Three
+// Men in a Boat (Jerome), 3 and 4 two tales from the Decameron (Boccaccio):
+// Peronella and the vat, the abbess and the breeches, 5 1601 (Twain), 6 a
+// BASIC listing (GUESS, from Ahl's BASIC Computer Games), 7 Python (Norvig's
+// spelling corrector), 8 If-- (Kipling), 9 the man in the arena
+// (Roosevelt), 10 ten modern quotations
+#define SAMPLE_TEXT 10
+
+#if SAMPLE_TEXT == 1
+#include "franklin.h"
+#define SAMPLE_HEADER "On Choosing a Mistress\tFranklin" // the tab right-aligns the author
+#define SAMPLE_BODY franklin
+#elif SAMPLE_TEXT == 2
+#include "threemen.h"
+#define SAMPLE_HEADER "Three Men in a Boat\tJerome"
+#define SAMPLE_BODY threeMen
+#elif SAMPLE_TEXT == 3
+#include "peronella.h"
+#define SAMPLE_HEADER "Peronella's Vat\tBoccaccio"
+#define SAMPLE_BODY peronella
+#elif SAMPLE_TEXT == 4
+#include "abbess.h"
+#define SAMPLE_HEADER "The Abbess's Coif\tBoccaccio"
+#define SAMPLE_BODY abbess
+#elif SAMPLE_TEXT == 5
+#include "twain1601.h"
+#define SAMPLE_HEADER "1601\tMark Twain"
+#define SAMPLE_BODY twain1601
+#elif SAMPLE_TEXT == 6
+#include "guess.h"
+#define SAMPLE_HEADER "guess\tAhl, 1978"
+#define SAMPLE_BODY guessBas
+#elif SAMPLE_TEXT == 7
+#include "spellpy.h"
+#define SAMPLE_HEADER "spell.py\tNorvig"
+#define SAMPLE_BODY spellPy
+#elif SAMPLE_TEXT == 8
+#include "kiplingif.h"
+#define SAMPLE_HEADER "If--\tKipling"
+#define SAMPLE_BODY kiplingIf
+#elif SAMPLE_TEXT == 9
+#include "arena.h"
+#define SAMPLE_HEADER "The Man in the Arena\tRoosevelt"
+#define SAMPLE_BODY arena
+#elif SAMPLE_TEXT == 10
+#include "quotes.h"
+#define SAMPLE_HEADER "Quotations\t1933-2005"
+#define SAMPLE_BODY quotes
+#else
+#error "SAMPLE_TEXT must be 1 to 10"
+#endif
 
 // the input, read by the kernel each frame (see textdraw.h)
 uint8_t swcha = 0, swcha_prev = 0;
@@ -41,7 +92,7 @@ extern "C" int elf_main(uint32_t *args) {
     activeSystem = (systemType == ST_NTSC_2600 || systemType == ST_NTSC_7800) ? SYSTEM_NTSC : SYSTEM_PAL;
 
     // the header row: the title at the left, the author at the right
-    textSet("Jabberwocky\tLewis Carroll", jabberwocky, TEXT_PROPORTIONAL); // the tab right-aligns the author
+    textSet(SAMPLE_HEADER, SAMPLE_BODY, TEXT_PROPORTIONAL);
 
     while (true) {
         textKernel(); // the picture: ends by restarting the overblank loop

@@ -20,7 +20,7 @@ CC = $(TOOLCHAIN)arm-none-eabi
 GOPHER ?= $(wildcard ../../Gopher2600/gopher2600_darwin_arm64)
 
 SOURCES = textdraw.cpp text.cpp
-HEADERS = textdraw.h text.h text40.inc text40cols.h font.h jabberwocky.h joystick.h
+HEADERS = textdraw.h text.h text40.inc text40cols.h font.h threemen.h franklin.h peronella.h abbess.h twain1601.h guess.h spellpy.h kiplingif.h arena.h quotes.h joystick.h
 
 default: $(PROJECT).bin
 ifneq ($(GOPHER),)

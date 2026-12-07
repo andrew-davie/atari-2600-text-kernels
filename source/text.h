@@ -55,7 +55,7 @@
 #define TEXT_LINE_MAX 80 // most characters a line can hold (a glyph is at least 2 pixels)
 #define TEXT_ROWS 14     // rows on screen; row 0 is the header
 #define TEXT_BODY_ROWS (TEXT_ROWS - 1)
-#define TEXT_MAX_LINES 128 // wrapped lines of body text
+#define TEXT_MAX_LINES 320 // wrapped lines of body text
 
 enum {
     TEXT_PROPORTIONAL = 0,

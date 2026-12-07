@@ -61,7 +61,7 @@ enum {
 // tight: a 2D array at the longest possible line would not fit), with each
 // line's layout
 #ifndef TEXT_BUF_SIZE
-#define TEXT_BUF_SIZE 5120
+#define TEXT_BUF_SIZE 10240
 #endif
 static char textBuf[TEXT_BUF_SIZE];
 static uint16_t lineStart[TEXT_MAX_LINES];
@@ -102,8 +102,6 @@ static inline const Glyph *glyphArt(char c, bool fixed) {
     return fixed ? &fontFixed[c - FONT_FIRST] : &font[c - FONT_FIRST];
 }
 
-#define BASELINE 9 // the glyph row letters stand on (the bottom of "a"; "y" descends below it)
-
 // Lay out n characters (or a whole string, n < 0) from the pen: each one's x
 // (if wanted), the right edge of the last glyph in *end, and the pen after
 // it is returned. A glyph's advance looks at the character after it (the
@@ -123,11 +121,8 @@ static int layoutFrom(int pen, const char *s, int n, uint8_t *x, int *end, bool 
             px = pen;
             e = px + g->width;
             pen = e + ((g->flags & FONT_NOSPACE) ? 0 : FONT_GAP);
-            // a comma tucks in a column under a glyph whose bottom-right two
-            // pixels (its last column, on the baseline and the row above)
-            // are both off
-            uint8_t right = (uint8_t)(0x80 >> (g->width - 1));
-            if (s[i + 1] == ',' && !((g->rows[BASELINE] | g->rows[BASELINE - 1]) & right))
+            // a comma or full stop tucks in a column under an r's arm
+            if (s[i] == 'r' && (s[i + 1] == ',' || s[i + 1] == '.'))
                 pen--;
         }
         if (x)
@@ -199,6 +194,10 @@ void textSet(const char *header, const char *body, int mode) {
     static char line[TEXT_LINE_MAX + 1];
     int used = 0; // characters on the line
     int pen = 0; // where the next glyph goes
+    // Spaces at the start of a source line (after a newline or a marker) are
+    // kept as indentation, for program listings; elsewhere a run of spaces is
+    // one word gap. indent: the line's leading spaces, -1 once a word is on it.
+    int indent = 0;
 
     const char *p = body;
     while (*p && lineCount < TEXT_MAX_LINES) {
@@ -209,6 +208,7 @@ void textSet(const char *header, const char *body, int mode) {
                 storeLine(line, used, fixed);
             used = 0;
             pen = 0;
+            indent = 0;
             if (lineCount < TEXT_MAX_LINES && p[1])
                 storeLine("", 0, fixed);
             p++;
@@ -222,11 +222,21 @@ void textSet(const char *header, const char *body, int mode) {
             used = 0;
             fixed = *p == TEXT_MARK_FIXED[0] || !TEXT_PROPORTIONAL_OK;
             pen = 0;
+            indent = 0;
             p++;
             continue;
         }
 
         if (*p == ' ' || *p == '\t') {
+            if (*p == ' ' && indent >= 0 && used < TEXT_LINE_MAX) {
+                int end;
+                int next = layoutFrom(pen, " ", 1, 0, &end, fixed);
+                if (end <= TEXT_PIXELS) {
+                    line[used++] = ' ';
+                    pen = next;
+                    indent++;
+                }
+            }
             p++;
             continue;
         }
@@ -238,7 +248,7 @@ void textSet(const char *header, const char *body, int mode) {
                w[wlen] != TEXT_MARK_PROPORTIONAL[0] && w[wlen] != TEXT_MARK_FIXED[0])
             wlen++;
 
-        if (used) {
+        if (indent < 0) { // a word gap, or a new line if the word does not fit
             int end;
             layoutFrom(layoutFrom(pen, " ", 1, 0, 0, fixed), w, wlen, 0, &end, fixed);
             if (end > TEXT_PIXELS || used + 1 + wlen > TEXT_LINE_MAX) {
@@ -250,7 +260,7 @@ void textSet(const char *header, const char *body, int mode) {
             }
         }
 
-        if (used) {
+        if (used && indent < 0) {
             line[used++] = ' ';
             pen = layoutFrom(pen, " ", 1, 0, 0, fixed);
         }
@@ -269,6 +279,7 @@ void textSet(const char *header, const char *body, int mode) {
             line[used++] = w[i];
             pen = next;
         }
+        indent = -1;
         p = w + wlen;
     }
     if (used && lineCount < TEXT_MAX_LINES)

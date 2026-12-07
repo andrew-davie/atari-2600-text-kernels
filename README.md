@@ -14,15 +14,15 @@ player sprites (and, with 32 columns, missile 0). Two kernels, chosen at build t
 
 32 columns, proportional:
 
-![Jabberwocky, proportional, 32-column kernel](doc/screenshot-32-proportional.png)
+![Franklin's letter, proportional, 32-column kernel](doc/screenshot-32-proportional.png)
 
 32 columns, fixed-width:
 
-![Jabberwocky, fixed-width, 32-column kernel](doc/screenshot-32-fixed.png)
+![Franklin's letter, fixed-width, 32-column kernel](doc/screenshot-32-fixed.png)
 
 40 columns (always fixed-width):
 
-![Jabberwocky, fixed-width, 40-column kernel](doc/screenshot-40-fixed.png)
+![Franklin's letter, fixed-width, 40-column kernel](doc/screenshot-40-fixed.png)
 
 (Each kernel draws half the pixels on alternate frames; these screenshots
 combine two consecutive frames, as the eye does.)
@@ -84,7 +84,7 @@ Which one is used:
 | `source/text40.inc`, `text40cols.h` | generated: the two scanline templates and the width they give |
 | `source/font.txt` | the font as editable pixel art: each glyph's width is its art's width, followed by a 1-pixel spacer unless flagged `nospace`; every character also has a `fixed` block, its 3-pixel fixed-width version (`tools/make_font.py import-fixed` takes them from PlusCart's `font.c`) |
 | `source/font.h` | generated from font.txt by `tools/make_font.py` |
-| `source/jabberwocky.h` | the text shown |
+| `source/franklin.h`, `threemen.h`, `peronella.h`, `abbess.h`, `twain1601.h`, `guess.h`, `spellpy.h`, `kiplingif.h`, `arena.h`, `quotes.h` | the sample texts; `SAMPLE_TEXT` in `textdraw.cpp` picks one |
 | `source/joystick.h` | macros that decode the joystick and console switches |
 | `source/vcsLib/` | Zack Scolaro's vcsLib: the cartridge's interface to the 6507 |
 | `source/tools/gen40.py` | generates the templates from a plan of strobes |
@@ -184,4 +184,4 @@ the TIA output is complete.
 
 The font and the kernel's lineage are from the PlusCart firmware
 (https://github.com/Al-Nafuur/United-Carts-of-Atari). vcsLib is by Zack
-Scolaro. Jabberwocky is by Lewis Carroll, 1871.
+Scolaro. The sample texts are Benjamin Franklin's letter on the choice of a mistress (as printed in W. J. Robinson, Sexual Truths, 1919, via Wikisource), an extract from Three Men in a Boat by Jerome K. Jerome, 1889 (Project Gutenberg #308), and two tales from Boccaccio's Decameron in John Payne's translation (Project Gutenberg #23700), Mark Twain's 1601 (1880, Project Gutenberg #3200), and the GUESS listing from David H. Ahl's BASIC Computer Games (1978), via github.com/coding-horror/basic-computer-games, and Peter Norvig's spelling corrector spell.py (MIT licence), via github.com/norvig/pytudes, Kipling's If-- (Rewards and Fairies, 1910, via Wikisource), the man in the arena from Theodore Roosevelt's Citizenship in a Republic (1910, via Wikisource), and ten 20th-century quotations as given by Wikiquote.
