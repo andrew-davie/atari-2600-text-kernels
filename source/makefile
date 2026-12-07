@@ -19,8 +19,11 @@ TOOLCHAIN ?= $(if $(shell command -v arm-none-eabi-g++ 2>/dev/null),,$(HOME)/Doc
 CC = $(TOOLCHAIN)arm-none-eabi
 GOPHER ?= $(wildcard ../../Gopher2600/gopher2600_darwin_arm64)
 
-SOURCES = textdraw.cpp text.cpp
-HEADERS = textdraw.h text.h text40.inc text40cols.h font.h threemen.h franklin.h peronella.h abbess.h twain1601.h guess.h spellpy.h kiplingif.h arena.h quotes.h joystick.h
+# the text kernel, as a library (see ../textkernel/textkernel.mk)
+include ../textkernel/textkernel.mk
+
+SOURCES = textdraw.cpp $(TEXTKERNEL_SOURCES)
+HEADERS = textdraw.h threemen.h franklin.h peronella.h abbess.h twain1601.h guess.h spellpy.h kiplingif.h arena.h quotes.h $(TEXTKERNEL_HEADERS)
 
 default: $(PROJECT).bin
 ifneq ($(GOPHER),)
@@ -32,15 +35,16 @@ endif
 # Built for the Cortex-M3 (ARMv7-M Thumb-2, soft float): the carts are
 # Cortex-M4 but Gopher2600 emulates ARMv7-M without the M4's DSP instructions.
 $(PROJECT).bin: $(SOURCES) $(HEADERS) makefile
-	$(CC)-g++ -r -s -mlong-calls -fno-exceptions -fno-rtti -mcpu=cortex-m3 -mthumb -mfloat-abi=soft $(SOURCES) -o$(PROJECT).bin -O3 -Wall -IvcsLib/inc -lgcc
+	$(CC)-g++ -r -s -mlong-calls -fno-exceptions -fno-rtti -mcpu=cortex-m3 -mthumb -mfloat-abi=soft $(SOURCES) -o$(PROJECT).bin -O3 -Wall -IvcsLib/inc $(TEXTKERNEL_CFLAGS) -lgcc
 	$(CC)-strip $(PROJECT).bin -d -R.comment -R.ARM.attributes
 	# a link against the mock library catches symbols the firmware will not
 	# provide (mockstubs.cpp keeps newlib's syscall warnings out of it)
 	$(CC)-g++ -mlong-calls -fno-exceptions --specs=nosys.specs -mcpu=cortex-m3 -mthumb -mfloat-abi=soft $(PROJECT).bin mockstubs.cpp -omocked.bin -O3 -Wall -LvcsLib/lib -lvcsMock -lgcc
 
-# regenerate the kernel's templates (tools/gen40.py) and the font (tools/make_font.py)
+# regenerate the kernel's templates (../textkernel/tools/gen40.py; the font is
+# ../textkernel/tools/make_font.py)
 templates:
-	cd tools && python3 gen40.py
+	cd $(TEXTKERNEL_DIR)/tools && python3 gen40.py
 
 clean:
 	rm -f $(PROJECT).bin mocked.bin

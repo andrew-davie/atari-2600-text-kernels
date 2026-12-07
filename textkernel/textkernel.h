@@ -1,0 +1,46 @@
+#pragma once
+
+// The text kernel's view of the cartridge: vcsLib, the console it runs on,
+// and the input it reads each frame. The kernel defines the variables below
+// (in text.cpp); a program using it reads them and sets activeSystem, and
+// must not define them itself.
+
+#include <stdint.h>
+
+#include "vcsLib.h" // from the program's vcsLib: put its inc/ on the include path
+
+#ifndef SWCHB
+#define SWCHB 0x0282 // the console switches (RIOT); vcsLib defines SWCHA
+#endif
+
+// Large buffers go in .noinit so the firmware does not spend start-up time
+// clearing them; everything in them is written before it is read. The
+// section attribute only exists for the ELF target: an editor's host
+// compiler (clang on macOS, say) sees a plain definition.
+#ifndef NO_INIT
+#if defined(__GNUC__) && defined(__ELF__)
+#define NO_INIT __attribute__((section(".noinit")))
+#else
+#define NO_INIT
+#endif
+#endif
+
+// The picture: 160 pixels across, 192 scanlines down (NTSC and PAL alike here;
+// the frame is 262 lines in both, PAL just runs it at 50Hz with PAL colours).
+#define SCREEN_X 160
+#define SCREEN_Y 192
+
+enum System {
+    SYSTEM_NTSC,
+    SYSTEM_PAL,
+};
+extern System activeSystem; // the console: decides the colours; NTSC until set
+
+// The controller and console switches, read by the kernel at the end of each
+// frame; the previous frame's values are kept so edges can be detected. See
+// joystick.h for the macros that decode them.
+extern uint8_t swcha, swcha_prev; // joystick directions, active low
+extern uint8_t inpt4, inpt4_prev; // left fire button, bit 7, active low
+extern uint8_t swchb, swchb_prev; // console switches, active low
+
+// EOF

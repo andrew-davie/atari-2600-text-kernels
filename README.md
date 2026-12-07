@@ -46,8 +46,8 @@ Controls: up and down scroll a line, left and right a page, with auto-repeat.
 
 ### Switching between 32 and 40 columns
 
-Set `TEXT_COLUMNS` at the top of `source/text.h` to `32` or `40` and rebuild.
-Any other value is a compile error.
+Set `TEXT_COLUMNS` at the top of `textkernel/text.h` to `32` or `40` and rebuild,
+or pass it to make: `make -B TEXT_COLUMNS=40`. Any other value is a compile error.
 
 | | 32 columns | 40 columns |
 |---|---|---|
@@ -65,7 +65,7 @@ Any other value is a compile error.
 
 Which one is used:
 
-- `TEXT_LAYOUT_PROPORTIONAL` in `source/text.h` (32 columns only): `1` allows
+- `TEXT_LAYOUT_PROPORTIONAL` in `textkernel/text.h` (or on the make line) (32 columns only): `1` allows
   proportional text, `0` forces fixed-width throughout, whatever the text
   asks for. The 40-column kernel ignores it and is always fixed-width.
 - The `mode` argument to `textSet` (in `textdraw.cpp`), `TEXT_PROPORTIONAL`
@@ -79,18 +79,49 @@ Which one is used:
 
 | File | What it is |
 |---|---|
-| `source/textdraw.cpp`, `textdraw.h` | the entry point and the frame loop |
-| `source/text.cpp`, `text.h` | the text screen: layout, packing and the kernel |
-| `source/text40.inc`, `text40cols.h` | generated: the two scanline templates and the width they give |
-| `source/font.txt` | the font as editable pixel art: each glyph's width is its art's width, followed by a 1-pixel spacer unless flagged `nospace`; every character also has a `fixed` block, its 3-pixel fixed-width version (`tools/make_font.py import-fixed` takes them from PlusCart's `font.c`) |
-| `source/font.h` | generated from font.txt by `tools/make_font.py` |
+| `source/textdraw.cpp`, `textdraw.h` | the demo: entry point and frame loop |
+| `textkernel/text.cpp`, `text.h` | the text screen: layout, packing and the kernel |
+| `textkernel/textkernel.h` | what the kernel needs from the cartridge: vcsLib, the console, the input it reads |
+| `textkernel/textkernel.mk` | the makefile fragment a program includes to build the kernel in |
+| `textkernel/text40.inc`, `text40cols.h` | generated: the two scanline templates and the width they give |
+| `textkernel/font.txt` | the font as editable pixel art: each glyph's width is its art's width, followed by a 1-pixel spacer unless flagged `nospace`; every character also has a `fixed` block, its 3-pixel fixed-width version (`tools/make_font.py import-fixed` takes them from PlusCart's `font.c`) |
+| `textkernel/font.h` | generated from font.txt by `tools/make_font.py` |
 | `source/franklin.h`, `threemen.h`, `peronella.h`, `abbess.h`, `twain1601.h`, `guess.h`, `spellpy.h`, `kiplingif.h`, `arena.h`, `quotes.h` | the sample texts; `SAMPLE_TEXT` in `textdraw.cpp` picks one |
-| `source/joystick.h` | macros that decode the joystick and console switches |
+| `textkernel/joystick.h` | macros that decode the joystick and console switches |
 | `source/vcsLib/` | Zack Scolaro's vcsLib: the cartridge's interface to the 6507 |
-| `source/tools/gen40.py` | generates the templates from a plan of strobes |
-| `source/tools/search40.py` | searches for plans (how the templates were found) |
-| `source/tools/fill40.py`, `searchfill40.py` | experiments: searches for missile/ball placements to light the 40-column kernel's undrawn pixels |
-| `source/tools/make_font.py` | builds font.h from font.txt; `import` starts font.txt afresh from the PlusCart firmware's font.c |
+| `textkernel/tools/gen40.py` | generates the templates from a plan of strobes |
+| `textkernel/tools/search40.py` | searches for plans (how the templates were found) |
+| `textkernel/tools/fill40.py`, `searchfill40.py` | experiments: searches for missile/ball placements to light the 40-column kernel's undrawn pixels |
+| `textkernel/tools/make_font.py` | builds font.h from font.txt; `import` starts font.txt afresh from the PlusCart firmware's font.c |
+
+## Using it in another program
+
+`textkernel/` is self-contained: copy it in, or add this repository as a git
+submodule, and include its makefile fragment:
+
+    include path/to/textkernel/textkernel.mk
+
+    TEXT_COLUMNS = 32                      # optional: 32 or 40
+    SOURCES += $(TEXTKERNEL_SOURCES)
+    HEADERS += $(TEXTKERNEL_HEADERS)
+    CFLAGS  += $(TEXTKERNEL_CFLAGS) -Ipath/to/vcsLib/inc
+
+(`source/makefile` builds the demo this way.) Compile with the same flags as
+the demo: `-mcpu=cortex-m3 -mthumb -mfloat-abi=soft -mlong-calls -O3`. In the
+program:
+
+    #include "text.h"
+
+    activeSystem = ...;          // SYSTEM_NTSC or SYSTEM_PAL, from the firmware's args
+    textSet(header, body, TEXT_PROPORTIONAL);
+    while (true) {
+        textKernel();            // draws the frame, then restarts the overblank
+        textUpdate();            // scrolling and repacking, during the overblank
+    }
+
+The kernel defines `swcha`, `inpt4`, `swchb` (and their `_prev`s) and
+`activeSystem` (see `textkernel.h`). A program reads them, and must not
+define its own.
 
 ## How it works
 
@@ -124,7 +155,7 @@ cycles for those writes, the scanline patterns use bus-stuffed stores
 time for the missile's writes. The missile's motion register follows player
 1's so the late HMOVE leaves it in place. The result covers all 128 pixels,
 so the 32-column kernel can draw proportional text, which puts glyph pixels
-anywhere on the line. See the 32-column packer and `lineA` in `text.cpp`.
+anywhere on the line. See the 32-column packer and `lineA` in `textkernel/text.cpp`.
 
 ### 40 columns, and why it is fixed-width only
 

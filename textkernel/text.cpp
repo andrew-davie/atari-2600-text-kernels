@@ -2,7 +2,13 @@
 
 #include "font.h"
 #include "joystick.h"
-#include "textdraw.h"
+#include "textkernel.h"
+
+// the input, read by the kernel each frame, and the console (see textkernel.h)
+uint8_t swcha = 0, swcha_prev = 0;
+uint8_t inpt4 = 0, inpt4_prev = 0;
+uint8_t swchb = 0xFF, swchb_prev = 0xFF;
+System activeSystem = SYSTEM_NTSC;
 
 // A text screen drawn with the two player sprites by the ARM, which supplies
 // the 6507's instruction stream through vcsLib. Two kernels, chosen by

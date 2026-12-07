@@ -64,13 +64,6 @@
 #error "SAMPLE_TEXT must be 1 to 10"
 #endif
 
-// the input, read by the kernel each frame (see textdraw.h)
-uint8_t swcha = 0, swcha_prev = 0;
-uint8_t inpt4 = 0, inpt4_prev = 0;
-uint8_t swchb = 0xFF, swchb_prev = 0xFF;
-
-System activeSystem = SYSTEM_NTSC;
-
 extern "C" int elf_main(uint32_t *args) {
 
     // The 6507 starts at the top of its address space; put its PC somewhere

@@ -6,19 +6,25 @@
 // Build switches
 // ===========================================================================
 
+// Each can be set from the build instead (-DTEXT_COLUMNS=40, say).
+
 // The kernel: 32 or 40 columns.
 //   32: the PlusCart menu kernel, 128 pixels (screen 16-143); fixed-width or
 //       proportional text, as TEXT_LAYOUT_PROPORTIONAL says.
 //   40: the generated templates (text40.inc), all 160 pixels; fixed-width
 //       text only (hardwired: TEXT_LAYOUT_PROPORTIONAL is ignored).
+#ifndef TEXT_COLUMNS
 #define TEXT_COLUMNS 32
+#endif
 
 // The layout with 32 columns:
 //   1: proportional allowed - the mode textSet is given and the markers in
 //      the body choose, paragraph by paragraph (textdraw.cpp asks for
 //      proportional).
 //   0: fixed-width throughout, whatever the mode or the markers say.
+#ifndef TEXT_LAYOUT_PROPORTIONAL
 #define TEXT_LAYOUT_PROPORTIONAL 1
+#endif
 
 // ===========================================================================
 
