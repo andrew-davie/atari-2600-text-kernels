@@ -9,6 +9,11 @@
 // SYSTEM_NTSC, SCREEN_Y, NO_INIT) defines TEXTKERNEL_HOST as the header that
 // declares them, e.g. -DTEXTKERNEL_HOST='"host.h"': the kernel then uses the
 // program's and defines none of its own.
+//
+// That header may also define TEXTKERNEL_FRAME_HOOK as a function the kernel
+// calls once a frame, after reading the controls and just before restarting
+// the overblank - while the 6507 is still running the ARM's stream, so the
+// function may use vcsLib (a few writes or reads; it is not cycle-critical).
 
 #include <stdint.h>
 

@@ -124,7 +124,9 @@ The kernel defines `swcha`, `inpt4`, `swchb` (and their `_prev`s) and
 define its own - unless it sets `TEXTKERNEL_HOST = its-header.h` in its
 makefile: the kernel then uses the program's variables, `activeSystem` (any
 type with a `SYSTEM_NTSC`), `SCREEN_Y` and `NO_INIT`, declared in that header,
-and defines none of them.
+and defines none of them. That header may also define
+`TEXTKERNEL_FRAME_HOOK` as a function to call at the end of each frame, before
+the overblank restarts (for instance to hand a byte to an AtariVox).
 
 ## How it works
 

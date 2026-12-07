@@ -1047,6 +1047,9 @@ void textKernel() {
     swchb = vcsRead4(SWCHB);
     vcsNop2();
 
+#ifdef TEXTKERNEL_FRAME_HOOK
+    TEXTKERNEL_FRAME_HOOK(); // the program's own end-of-frame work, while the 6507 still runs the stream
+#endif
     vcsStartOverblank();
 }
 
@@ -1232,6 +1235,9 @@ void textKernel() {
     swchb = vcsRead4(SWCHB);
     vcsNop2();
 
+#ifdef TEXTKERNEL_FRAME_HOOK
+    TEXTKERNEL_FRAME_HOOK(); // the program's own end-of-frame work, while the 6507 still runs the stream
+#endif
     vcsStartOverblank();
 }
 #endif
