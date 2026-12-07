@@ -5,11 +5,11 @@ through vcsLib (PlusCart, UnoCart, Duo). They show a scrolling text in the
 PlusCart menu's font, 13 rows down plus a header row, drawn with the two
 player sprites (and, with 32 or 36 columns, the missiles). Three kernels, chosen at build time:
 
-- **32 columns**: the PlusCart menu kernel, 128 pixels across,
+- **32 columns** (the default): the PlusCart menu kernel, 128 pixels across,
   with missile 0 drawing the three pixel columns the original cannot.
   Text can be **fixed-width or proportional**, switchable paragraph by
   paragraph.
-- **36 columns** (the default): Omegamatrix's 36-character kernel (February
+- **36 columns**: Omegamatrix's 36-character kernel (February
   2021), 144 pixels across, with the ball lighting a pixel per row the
   sprites cannot. Text can be **fixed-width or proportional**.
 - **40 columns**: generated scanline templates covering all 160 pixels.

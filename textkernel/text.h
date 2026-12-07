@@ -16,7 +16,7 @@
 //   40: the generated templates (text40.inc), all 160 pixels; fixed-width
 //       text only (hardwired: TEXT_LAYOUT_PROPORTIONAL is ignored).
 #ifndef TEXT_COLUMNS
-#define TEXT_COLUMNS 36
+#define TEXT_COLUMNS 32
 #endif
 
 // The layout with 32 or 36 columns:
