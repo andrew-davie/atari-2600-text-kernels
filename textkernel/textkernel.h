@@ -4,8 +4,17 @@
 // and the input it reads each frame. The kernel defines the variables below
 // (in text.cpp); a program using it reads them and sets activeSystem, and
 // must not define them itself.
+//
+// A program that already has its own (the input variables, activeSystem with
+// SYSTEM_NTSC, SCREEN_Y, NO_INIT) defines TEXTKERNEL_HOST as the header that
+// declares them, e.g. -DTEXTKERNEL_HOST='"host.h"': the kernel then uses the
+// program's and defines none of its own.
 
 #include <stdint.h>
+
+#ifdef TEXTKERNEL_HOST
+#include TEXTKERNEL_HOST
+#endif
 
 #include "vcsLib.h" // from the program's vcsLib: put its inc/ on the include path
 
@@ -25,6 +34,7 @@
 #endif
 #endif
 
+#ifndef TEXTKERNEL_HOST
 // The picture: 160 pixels across, 192 scanlines down (NTSC and PAL alike here;
 // the frame is 262 lines in both, PAL just runs it at 50Hz with PAL colours).
 #define SCREEN_X 160
@@ -42,5 +52,6 @@ extern System activeSystem; // the console: decides the colours; NTSC until set
 extern uint8_t swcha, swcha_prev; // joystick directions, active low
 extern uint8_t inpt4, inpt4_prev; // left fire button, bit 7, active low
 extern uint8_t swchb, swchb_prev; // console switches, active low
+#endif
 
 // EOF
