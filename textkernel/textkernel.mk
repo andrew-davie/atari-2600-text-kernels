@@ -9,7 +9,7 @@
 # The program also needs vcsLib's inc/ on its include path (textkernel.h
 # includes "vcsLib.h"). Build switches, both optional (defaults in text.h):
 #
-#   TEXT_COLUMNS = 32 | 40
+#   TEXT_COLUMNS = 32 | 36 | 40
 #   TEXT_LAYOUT_PROPORTIONAL = 1 | 0
 #   TEXTKERNEL_HOST = host.h   the program's header declaring the input
 #                              variables, activeSystem (SYSTEM_NTSC), SCREEN_Y

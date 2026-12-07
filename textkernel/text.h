@@ -8,16 +8,18 @@
 
 // Each can be set from the build instead (-DTEXT_COLUMNS=40, say).
 
-// The kernel: 32 or 40 columns.
+// The kernel: 32, 36 or 40 columns.
 //   32: the PlusCart menu kernel, 128 pixels (screen 16-143); fixed-width or
 //       proportional text, as TEXT_LAYOUT_PROPORTIONAL says.
+//   36: Omegamatrix's 36-character kernel, 144 pixels (screen 8-151);
+//       fixed-width or proportional text, as TEXT_LAYOUT_PROPORTIONAL says.
 //   40: the generated templates (text40.inc), all 160 pixels; fixed-width
 //       text only (hardwired: TEXT_LAYOUT_PROPORTIONAL is ignored).
 #ifndef TEXT_COLUMNS
-#define TEXT_COLUMNS 32
+#define TEXT_COLUMNS 36
 #endif
 
-// The layout with 32 columns:
+// The layout with 32 or 36 columns:
 //   1: proportional allowed - the mode textSet is given and the markers in
 //      the body choose, paragraph by paragraph (textdraw.cpp asks for
 //      proportional).
@@ -31,11 +33,14 @@
 #if TEXT_COLUMNS == 40
 #define TEXT_WIDE 1            // the 40-column kernel
 #define TEXT_PROPORTIONAL_OK 0 // fixed-width only
+#elif TEXT_COLUMNS == 36
+#define TEXT_WIDE 0
+#define TEXT_PROPORTIONAL_OK TEXT_LAYOUT_PROPORTIONAL
 #elif TEXT_COLUMNS == 32
 #define TEXT_WIDE 0
 #define TEXT_PROPORTIONAL_OK TEXT_LAYOUT_PROPORTIONAL
 #else
-#error "TEXT_COLUMNS must be 32 or 40"
+#error "TEXT_COLUMNS must be 32, 36 or 40"
 #endif
 
 // A text screen in the PlusCart menu's font (font.txt, built into font.h by
@@ -44,7 +49,7 @@
 //
 //   proportional: each glyph has its own width (1 to 8 pixels) and is
 //                 followed by a 1-pixel gap unless the font says otherwise
-//   fixed-width:  4-pixel cells (32 or 40 to a line), a gap column then 3
+//   fixed-width:  4-pixel cells (32, 36 or 40 to a line), a gap column then 3
 //                 glyph columns, from the font's own fixed-width set
 //
 // A text has a default, and a marker character in the body switches for the
@@ -54,6 +59,9 @@
 #include "text40cols.h"
 #define TEXT_PIXELS 160      // pixels across a line
 #define TEXT_ORIGIN ORIGIN40 // screen pixel of layout pixel 0
+#elif TEXT_COLUMNS == 36
+#define TEXT_PIXELS 144 // 36 cells of 4 pixels, screen pixels 8-151
+#define TEXT_ORIGIN 0
 #else
 #define TEXT_PIXELS 128 // 32 cells of 4 pixels, screen pixels 16-143
 #define TEXT_ORIGIN 0

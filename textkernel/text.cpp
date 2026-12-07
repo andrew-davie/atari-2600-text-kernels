@@ -14,7 +14,7 @@ System activeSystem = SYSTEM_NTSC;
 #endif
 
 // A text screen drawn with the two player sprites by the ARM, which supplies
-// the 6507's instruction stream through vcsLib. Two kernels, chosen by
+// the 6507's instruction stream through vcsLib. Three kernels, chosen by
 // TEXT_COLUMNS in text.h:
 //
 // 32 columns: the PlusCart menu kernel (PlusCart.asm
@@ -25,6 +25,13 @@ System activeSystem = SYSTEM_NTSC;
 // drawn on alternate frames across 128 pixels (screen 16-143). The original
 // cannot draw three pixel columns; here missile 0 draws them (see the 32
 // column packer and lineA), which the bus-stuffed stores make room for.
+//
+// 36 columns: Omegamatrix's 36-character kernel (see its kernel below), 144
+// pixels (screen 8-151), fixed-width text only. Two scanline types each draw
+// half the 18 character pairs, alternating down a row and swapping every
+// frame; a missile draws the one pixel the sprites cannot. Six other pixels
+// no copy reaches: the ball lights one per row, and proportional text steps
+// round the rest.
 //
 // 40 columns: each frame runs one generated scanline template
 // (tools/gen40.py) for every glyph line, a cycle-counted stream of strobes and
@@ -111,6 +118,62 @@ static inline const Glyph *glyphArt(char c, bool fixed) {
     return fixed ? &fontFixed[c - FONT_FIRST] : &font[c - FONT_FIRST];
 }
 
+#if TEXT_COLUMNS == 36
+// The 36-column kernel cannot draw these layout pixels (see pairMask36): a
+// proportional glyph whose ink would land on one moves right until none does,
+// and layoutLine then spreads the move over the gaps before it (spread36).
+// tuck: the glyph is drawn a pixel left of x (a comma, see rowBits).
+static int lastDodge36; // how far layoutFrom's last glyph moved
+
+// The ball lights one of 16, 32 and 48 per row (see the kernel): the first
+// glyph of a line whose ink lands on one claims it, and only the others are
+// dodged. Reset at the start of each line; the rule depends only on what is
+// before a glyph, so laying out a line's start gives the same as the whole.
+static int ball36 = -1;
+#define BALL_FROM36 16
+#define BALL_TO36 48
+
+static bool darkHit36(int x, const Glyph *g, int tuck, bool claim = false) {
+    static const uint8_t dark[] = {0, 16, 32, 48, 112, 128};
+    // each glyph's columns with ink, worked out once (layout runs in the overblank)
+    static uint8_t inks[FONT_LAST - FONT_FIRST + 1];
+    static bool inksMade = false;
+    if (!inksMade) {
+        for (int c = 0; c <= FONT_LAST - FONT_FIRST; c++) {
+            unsigned v = 0;
+            for (int line = 0; line < FONT_HEIGHT; line++)
+                v |= font[c].rows[line];
+            inks[c] = (uint8_t)v;
+        }
+        inksMade = true;
+    }
+    unsigned ink = inks[g - font];
+    int left = x - tuck;
+    for (unsigned i = 0; i < sizeof dark; i++) {
+        int k = dark[i] - left;
+        if (k >= 0 && k < 8 && (ink & (0x80 >> k)) && dark[i] != ball36) {
+            if (claim && ball36 < 0 && dark[i] >= BALL_FROM36 && dark[i] <= BALL_TO36) {
+                ball36 = dark[i]; // glyphs are under 16 wide: no other dark pixel
+                return false;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+static int dodgeDark36(int x, const Glyph *g, int tuck) {
+    int from = x;
+    while (darkHit36(x, g, tuck, true))
+        x++;
+    lastDodge36 = x - from;
+    return x;
+}
+#define NEW_LINE36() (ball36 = -1)
+#else
+#define NEW_LINE36() ((void)0)
+#endif
+
 // Lay out n characters (or a whole string, n < 0) from the pen: each one's x
 // (if wanted), the right edge of the last glyph in *end, and the pen after
 // it is returned. A glyph's advance looks at the character after it (the
@@ -128,6 +191,9 @@ static int layoutFrom(int pen, const char *s, int n, uint8_t *x, int *end, bool 
         } else {
             const Glyph *g = glyph(s[i]);
             px = pen;
+#if TEXT_COLUMNS == 36
+            px = dodgeDark36(px, g, s[i] == ',' && px > 0);
+#endif
             e = px + g->width;
             pen = e + ((g->flags & FONT_NOSPACE) ? 0 : FONT_GAP);
             // a comma or full stop tucks in a column under an r's arm
@@ -147,20 +213,91 @@ static int layoutFrom(int pen, const char *s, int n, uint8_t *x, int *end, bool 
 // the rest ends at the right margin. Returns the line's length.
 static uint8_t penX[TEXT_LINE_MAX + 1];
 
+#if TEXT_COLUMNS == 36
+// how far each character of the line moved off a dark pixel
+static uint8_t dodged36[TEXT_LINE_MAX + 1];
+
+// Character c moved k pixels right off a dark pixel, opening a gap before it.
+// Spread the k pixels over the gaps before it instead, back to the line's
+// start, a tab or the last character that moved: over the word spaces if
+// there are any (the words between move right), else between the letters.
+// Each gap takes k / gaps, the rightmost the remainder. If that puts some
+// glyph's ink on a dark pixel, the leftmost gap drops out and the rest try
+// again; with none left the gap stays where it was.
+static void spread36(const char *text, int c, int k) {
+    int lo = c;
+    while (lo > 0 && text[lo - 1] != '\t' && !dodged36[lo - 1])
+        lo--;
+    static uint8_t at[TEXT_LINE_MAX + 1], moved[TEXT_LINE_MAX + 1];
+    for (int spaces = 1; spaces >= 0; spaces--) {
+        int q = 0;
+        for (int j = lo; j < c; j++)
+            if ((text[j] == ' ') == (spaces == 1) && (spaces || j > lo || lo > 0))
+                at[q++] = (uint8_t)j;
+        for (int first = 0; first < q; first++) {
+            int gaps = q - first, step = 0, g = first, ok = 1;
+            for (int j = at[first]; j < c && ok; j++) {
+                if (g < q && at[g] == j) {
+                    step += k / gaps + (g - first >= gaps - k % gaps ? 1 : 0);
+                    g++;
+                }
+                moved[j] = (uint8_t)(penX[j] + step);
+                if (text[j] != ' ')
+                    ok = !darkHit36(moved[j], glyph(text[j]), text[j] == ',' && moved[j] > 0);
+            }
+            if (ok) {
+                for (int j = at[first]; j < c; j++)
+                    penX[j] = moved[j];
+                return;
+            }
+        }
+    }
+}
+#endif
+
 static int layoutLine(const char *text, bool fixed) {
     int n = 0, pen = 0;
+    NEW_LINE36();
     for (; text[n]; n++) {
+#if TEXT_COLUMNS == 36
+        dodged36[n] = 0;
+#endif
         if (text[n] == '\t') {
             int end;
+#if TEXT_COLUMNS == 36
+            int ball = ball36; // trial layouts must not claim the ball
+#endif
             layoutFrom(pen, text + n + 1, -1, 0, &end, fixed);
             int start = pen + (TEXT_PIXELS - end);
             if (start < pen)
                 start = pen;
+            // laid out from elsewhere, glyphs may step round the 36-column
+            // kernel's dark pixels differently (dodgeDark36): back off to fit
+            for (; start > pen; start--) {
+#if TEXT_COLUMNS == 36
+                ball36 = ball;
+#endif
+                layoutFrom(start, text + n + 1, -1, 0, &end, fixed);
+                if (end <= TEXT_PIXELS)
+                    break;
+            }
+#if TEXT_COLUMNS == 36
+            ball36 = ball;
+#endif
             penX[n] = (uint8_t)pen;
             pen = start;
             continue;
         }
+#if TEXT_COLUMNS == 36
+        lastDodge36 = 0;
+#endif
         pen = layoutFrom(pen, text + n, 1, penX + n, 0, fixed);
+#if TEXT_COLUMNS == 36
+        if (!fixed && lastDodge36) {
+            dodged36[n] = (uint8_t)lastDodge36;
+            spread36(text, n, lastDodge36);
+        }
+#endif
     }
     return n;
 }
@@ -203,6 +340,7 @@ void textSet(const char *header, const char *body, int mode) {
     static char line[TEXT_LINE_MAX + 1];
     int used = 0; // characters on the line
     int pen = 0; // where the next glyph goes
+    NEW_LINE36();
     // Spaces at the start of a source line (after a newline or a marker) are
     // kept as indentation, for program listings; elsewhere a run of spaces is
     // one word gap. indent: the line's leading spaces, -1 once a word is on it.
@@ -217,6 +355,7 @@ void textSet(const char *header, const char *body, int mode) {
                 storeLine(line, used, fixed);
             used = 0;
             pen = 0;
+            NEW_LINE36();
             indent = 0;
             if (lineCount < TEXT_MAX_LINES && p[1])
                 storeLine("", 0, fixed);
@@ -231,6 +370,7 @@ void textSet(const char *header, const char *body, int mode) {
             used = 0;
             fixed = *p == TEXT_MARK_FIXED[0] || !TEXT_PROPORTIONAL_OK;
             pen = 0;
+            NEW_LINE36();
             indent = 0;
             p++;
             continue;
@@ -264,6 +404,7 @@ void textSet(const char *header, const char *body, int mode) {
                 storeLine(line, used, fixed);
                 used = 0;
                 pen = 0;
+            NEW_LINE36();
                 if (lineCount >= TEXT_MAX_LINES)
                     break;
             }
@@ -281,6 +422,7 @@ void textSet(const char *header, const char *body, int mode) {
                 storeLine(line, used, fixed);
                 used = 0;
                 pen = 0;
+            NEW_LINE36();
                 if (lineCount >= TEXT_MAX_LINES)
                     break;
                 next = layoutFrom(pen, w + i, 1, 0, &end, fixed);
@@ -707,7 +849,91 @@ static void packScreen() {
     scrollShown = scroll;
 }
 
-#else // !TEXT_WIDE
+#elif TEXT_COLUMNS == 36
+// Omegamatrix's kernel: 18 character pairs a line, each a sprite byte, from
+// pixel 8 to 151. Two scanline types (KERNEL_1 and KERNEL_2) each draw nine
+// of the pairs, alternating down a row and swapping every frame. A pair's
+// byte holds its two 3-pixel glyphs and their gap columns, but some copies sit
+// a pixel or two left of their cells, so each byte is taken from a few pixels
+// before its pair (pairShift36). Two more bytes a line: the 'morph', a GRP0
+// value written while the previous copy is still drawing (pair 0's right
+// three pixels, pair 2's left five), and the one pixel pair 0's copy, two
+// pixels left, cannot reach (the second glyph's last column, pixel 6), drawn
+// by a missile: 2 to light it, 0 not.
+#define PAIRS36 18
+#define MORPH36 18
+#define BIT0_36 19
+#define BALL36 20 // the ball's enable on KERNEL_1 lines: 2 to light it, 0 not
+#define LINE36 21
+static const int8_t pairShift36[PAIRS36] = {-2, -1, 0, -1, 0, -1, 0, 0, 0, 0, 0, 0, 0, -1, 0, -1, 0, -1};
+// Layout pixel x is screen pixel x + 7 (pair p's byte starts at layout pixel
+// 8p + shift + 1). Measured in Gopher2600 with every byte $FF: layout pixels
+// 24, 40, 120 and 136 are drawn by two pairs, on both line types, and would
+// look brighter, so the later pair leaves them dark; layout pixels 0, 16, 32,
+// 48, 112 and 128 are drawn by none. Fixed-width cells keep their gap column
+// on all of these; in proportional text the ball lights one of 16, 32 and 48
+// per row (rowBall36) and glyphs step their ink off the others (dodgeDark36).
+static const uint8_t pairMask36[PAIRS36] = {0xFF, 0xFF, 0xFF, 0x7F, 0xFF, 0x7F, 0xFF, 0xFF, 0xFF,
+                                            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F, 0xFF, 0x7F};
+// one block, every line after the one before: a line's stores read the next
+// line's first bytes. Two lines of slack, for the last line's (and see rows40).
+NO_INIT static struct {
+    uint8_t rows[TEXT_ROWS][FONT_HEIGHT][LINE36];
+    uint8_t slack[2 * LINE36];
+} packed36;
+static auto &rows36 = packed36.rows;
+static int8_t rowBall36[TEXT_ROWS]; // each row's ball: layout pixel 16, 32 or 48, or -1
+
+static inline bool pixel36(const uint8_t *bits, int x) {
+    return x >= 0 && x < 160 && ((bits[x >> 3] << (x & 7)) & 0x80);
+}
+
+// the 8 pixels from x, which may be left of the bitmap (packing must fit in
+// the overblank: shifts, not a pixel at a time)
+static inline uint8_t byte36(const uint8_t *bits, int x) {
+    return x < 0 ? window(bits, 0) >> -x : window(bits, x);
+}
+
+static void packScreen() {
+    static RowBits bits;
+    for (int r = 0; r < TEXT_ROWS; r++) {
+        bool fixed;
+        rowBits(rowText(r, &fixed), fixed, bits);
+        rowBall36[r] = fixed ? -1 : (int8_t)ball36; // what laying out the row claimed
+#if defined(COVER_TEST) && COVER_TEST == 4
+        rowBall36[r] = (int8_t)(BALL_FROM36 + 16 * (r % 3)); // the ball alone, 16 32 48 down the rows
+#endif
+        for (int line = 0; line < FONT_HEIGHT; line++) {
+            uint8_t *g = rows36[r][line];
+            for (int pair = 0; pair < PAIRS36; pair++)
+#if defined(COVER_TEST) && COVER_TEST == 1
+                g[pair] = 0xFF & pairMask36[pair]; // every pixel the kernel can draw
+#elif defined(COVER_TEST) && COVER_TEST == 4
+                g[pair] = 0;
+#else
+                g[pair] = byte36(bits[line], 8 * pair + pairShift36[pair] + 1) & pairMask36[pair];
+#endif
+            g[MORPH36] = (g[0] & 0x07) | (g[2] & 0xF8);
+#if defined(COVER_TEST) && COVER_TEST == 1
+            g[BIT0_36] = 2;
+#elif defined(COVER_TEST) && COVER_TEST == 4
+            g[BIT0_36] = 0;
+#else
+            g[BIT0_36] = pixel36(bits[line], 7) ? 2 : 0;
+#endif
+#if defined(COVER_TEST) && (COVER_TEST == 1 || COVER_TEST == 4)
+            g[BALL36] = 2;
+#else
+            g[BALL36] = rowBall36[r] >= 0 && pixel36(bits[line], rowBall36[r]) ? 2 : 0;
+#endif
+        }
+    }
+    for (int i = 0; i < 2 * LINE36; i++)
+        packed36.slack[i] = 0;
+    scrollShown = scroll;
+}
+
+#else // TEXT_COLUMNS == 32
 // The PlusCart menu kernel: each scanline is one of two patterns of 8
 // sprite bytes, A drawing character pairs 0 2 4 6 8 11 13 15 and B the rest,
 // each byte the 8 pixels of a pair (two 4-pixel cells). The last three pairs
@@ -1053,7 +1279,396 @@ void textKernel() {
     vcsStartOverblank();
 }
 
-#else // !TEXT_WIDE
+#elif TEXT_COLUMNS == 36
+
+// Omegamatrix's 36-character kernel, the February 2021 version
+// (https://forums.atariage.com/topic/317204-36-character-kernel-redux/), its
+// 6502 stream as DChristianson's tiamat (https://github.com/DChristianson/tiamat,
+// MIT) feeds it from the ARM. P0 is re-strobed four times a line and both
+// players show three close copies; HMOVEs at the start and end of KERNEL_1
+// lines shift them so the two line types' copies interleave. The missiles
+// draw the pixel pair 0 loses: the enable goes on early in a KERNEL_2 line
+// and off before its first copy at the right.
+//
+// Every store is bus-stuffed (vcsWrite3: A, X and Y hold $FF), completing on
+// the original's cycle; the loads it no longer needs make room for the ball,
+// which lights one of the dark layout pixels 16, 32 and 48 per row
+// (rowBall36). The ball is the playfield's colour, black for the border, so
+// KERNEL_1 lines turn COLUPF to the text colour at their start (their HMOVE
+// comb blacks out the left border anyway) and back to black at cycle 63,
+// before the right border; KERNEL_2 lines keep the ball off. Lit on one line
+// type, the ball is drawn as often as the sprites' pixels. Each row's ball is
+// placed in the line before it: a RESBL strobe, then a fine move by the next
+// HMOVE with a temporary HMBL (see endRowA36 and endRowB36), HMBL going back
+// to LEFT74_4 (right 4 early in a line, left 4 at its end: no net motion)
+// before the HMOVE after. Comments give the cycle a line's stream has
+// reached, 76 to a line.
+#define RIGHT_8 0x80   // HMxx
+#define LEFT74_14 0x60 // HMxx, for an HMOVE at cycle 74
+#define LEFT74_4 0xC0
+#define LEFT74_8 0x00
+
+static inline void sleep36(int n) {
+    if (n & 1) {
+        vcsJmp3();
+        n -= 3;
+    }
+    if (n)
+        vcsNop2n(n / 2);
+}
+
+// KERNEL_1: pairs 1 3 5 8 10 12 13 15 17, and the ball
+static inline void kernel1(const uint8_t *g, uint8_t text) {
+    vcsSta3(RESP0);              // 3
+    vcsSta3(HMOVE);              // 6
+    vcsNop2n(2);
+    vcsWrite3(ENABL, g[BALL36]); // 13
+    vcsWrite3(GRP0, g[1]);       // 16
+    vcsWrite3(COLUPF, text);     // 19: the ball's colour
+    vcsWrite3(HMBL, LEFT74_4);   // 22: back, after a row's first HMOVE (endRowB36)
+    vcsWrite3(GRP1, g[8]);       // 25
+    vcsSta3(RESP0);              // 28
+    vcsNop2();
+    vcsWrite3(GRP0, g[3]);       // 33
+    vcsNop2();
+    vcsWrite3(GRP0, g[5]);       // 38
+    vcsWrite3(HMP1, LEFT74_8);   // 41
+    vcsNop2();
+    vcsWrite3(GRP0, g[13]);      // 46
+    vcsNop2();
+    vcsWrite3(GRP1, g[10]);      // 51
+    vcsSta3(RESP0);              // 54
+    vcsWrite3(GRP1, g[12]);      // 57
+    vcsSta3(RESP0);              // 60
+    vcsWrite3(COLUPF, 0);        // 63: black again for the right border
+    vcsWrite3(GRP0, g[15]);      // 66
+    vcsNop2();
+    vcsWrite3(GRP0, g[17]);      // 71
+    vcsNop2();
+    vcsSta3(HMOVE);              // 76
+}
+
+// KERNEL_2: pairs 0 2 4 6 7 9 11 14 16, the morph, and the missile, enam 0 or 1
+static inline void kernel2(const uint8_t *g, int enam) {
+    vcsSta3(RESP0);                      // 3
+    vcsWrite3(GRP0, g[0]);               // 6
+    vcsWrite3(ENAM0 + enam, g[BIT0_36]); // 9: the missile pixel
+    vcsNop2();
+    vcsWrite3(GRP1, g[7]);               // 14
+    vcsWrite3(ENABL, 0);                 // 17
+    vcsJmp3();
+    vcsWrite3(HMBL, LEFT74_4);           // 23: back, after a row's fine move (endRowA36)
+    vcsNop2();
+    vcsWrite3(GRP0, g[MORPH36]);         // 28: written while pair 0 still draws
+    vcsSta3(RESP0);                      // 31
+    vcsWrite3(GRP0, g[2]);               // 34
+    vcsWrite3(GRP0, g[4]);               // 37
+    vcsNop2();
+    vcsWrite3(GRP0, g[6]);               // 42
+    vcsNop2n(2);
+    vcsWrite3(GRP1, g[9]);               // 49
+    vcsNop2();
+    vcsWrite3(GRP1, g[11]);              // 54
+    vcsSta3(RESP0);                      // 57
+    vcsWrite3(GRP0, g[14]);              // 60
+    vcsSta3(RESP0);                      // 63
+    vcsNop2();
+    vcsWrite3(GRP0, g[16]);              // 68
+    vcsWrite3(ENAM0 + enam, 0);          // 71: the missile off before its copies
+    vcsNop2();
+    vcsWrite3(HMP1, RIGHT_8);            // 76
+}
+
+// A row's 12 lines. Row type A starts with KERNEL_1, B with KERNEL_2.
+static void drawRow36(const uint8_t (*row)[LINE36], bool a, uint8_t text) {
+    for (int line = 0; line < FONT_HEIGHT; line += 4) {
+        if (a) {
+            kernel1(row[line], text);
+            kernel2(row[line + 1], 1);
+            kernel1(row[line + 2], text);
+            kernel2(row[line + 3], 0);
+        } else {
+            kernel2(row[line], 1);
+            kernel1(row[line + 1], text);
+            kernel2(row[line + 2], 0);
+            kernel1(row[line + 3], text);
+        }
+    }
+}
+static_assert(FONT_HEIGHT % 4 == 0, "rows are drawn four lines at a time");
+
+// A line built at run time: stores and strobes by the cycle each completes on
+struct Op36 {
+    uint8_t c, reg, val, strobe;
+};
+
+// whether ops (in cycle order) fit a line: no overlap, no 1-cycle gap
+static bool fits36(const Op36 *ops, int n) {
+    int cyc = 0;
+    for (int i = 0; i < n; i++) {
+        int gap = ops[i].c - 3 - cyc;
+        if (gap < 0 || gap == 1)
+            return false;
+        cyc = ops[i].c;
+    }
+    return 76 - cyc != 1;
+}
+
+static void emit36(const Op36 *ops, int n) {
+    int cyc = 0;
+    for (int i = 0; i < n; i++) {
+        sleep36(ops[i].c - 3 - cyc);
+        if (ops[i].strobe)
+            vcsSta3(ops[i].reg);
+        else
+            vcsWrite3(ops[i].reg, ops[i].val);
+        cyc = ops[i].c;
+    }
+    sleep36(76 - cyc);
+}
+
+// insert op into ops[0..n) in cycle order
+static int insert36(Op36 *ops, int n, Op36 op) {
+    int i = n;
+    for (; i > 0 && ops[i - 1].c > op.c; i--)
+        ops[i] = ops[i - 1];
+    ops[i] = op;
+    return n + 1;
+}
+
+// The ball: a RESBL strobe completing on stream cycle s puts it at screen
+// pixel 3s - BALL_BASE36 (measured, COVER_TEST 4). An early HMOVE moves it
+// HM pixels left (HMBL as -8..7), a late one (cycle 74) HM + 8. Layout pixel
+// x is screen pixel x + 7, and the ball must sit there in KERNEL_1 lines,
+// whose early HMOVE has moved it 4 right of where it is in KERNEL_2 lines.
+#define BALL_BASE36 70
+// The ball's screen pixel for a row (23, 39 or 55; 23 when the row has none).
+// For these the strobe in endRowA36 and endRowB36 always lands between
+// cycles 29 and 45, in their free stretch, so both always find a plan.
+static inline int ballScreen36(int row) {
+    return (rowBall36[row] < 0 ? BALL_FROM36 : rowBall36[row]) + 7;
+}
+
+// The line after a type A row (whose last line is KERNEL_2): sprites off, the
+// next row's colours, the ball parked for it, and what KERNEL_1 would have
+// done for the B row's first line (HMP1, and the late HMOVE). That HMOVE also
+// moves the ball L = 0 to 15 left (HMBL L - 8); the B row's first line puts
+// HMBL back after it. The original spends two lines here; one does.
+static void endRowA36(int x, uint8_t back, uint8_t text) {
+    static Op36 ops[12];
+    for (int left = 0; left < 16; left++) {
+        int p = x - 4 + left; // in KERNEL_2 lines, before the move
+        if ((p + BALL_BASE36) % 3)
+            continue;
+        int s = (p + BALL_BASE36) / 3;
+        int n = 0;
+        ops[n++] = {3, RESP0, 0, 1};
+        ops[n++] = {6, HMOVE, 0, 1};
+        ops[n++] = {9, GRP0, 0, 0};
+        ops[n++] = {12, GRP1, 0, 0};
+        ops[n++] = {15, COLUBK, back, 0};
+        ops[n++] = {18, COLUP0, text, 0};
+        ops[n++] = {21, COLUP1, text, 0};
+        ops[n++] = {63, HMP1, LEFT74_8, 0};
+        ops[n++] = {66, HMBL, (uint8_t)(((left - 8) & 15) << 4), 0};
+        ops[n++] = {76, HMOVE, 0, 1};
+        n = insert36(ops, n, {(uint8_t)s, RESBL, 0, 1});
+        if (s >= 24 && fits36(ops, n)) {
+            emit36(ops, n);
+            return;
+        }
+    }
+}
+
+// The line after a type B row (whose last line is KERNEL_1): sprites and
+// ball off, the next row's colours, HMP1 for its first line, and the ball
+// parked for it. The A row's first line's early HMOVE moves the ball h = -8
+// to 4 left (HMBL h), and that line puts HMBL back at cycle 22, while the
+// HMOVE is still moving things: 12 of its 15 steps are done, so only moves
+// that need more than 12 (h above 4) would be cut short.
+static void endRowB36(int x, uint8_t back, uint8_t text) {
+    static Op36 ops[12];
+    for (int h = -8; h <= 4; h++) {
+        int p = x + h;
+        if ((p + BALL_BASE36) % 3)
+            continue;
+        int s = (p + BALL_BASE36) / 3;
+        int n = 0;
+        ops[n++] = {3, RESP0, 0, 1};
+        ops[n++] = {6, GRP0, 0, 0};
+        ops[n++] = {9, GRP1, 0, 0};
+        ops[n++] = {12, ENABL, 0, 0};
+        ops[n++] = {15, COLUBK, back, 0};
+        ops[n++] = {18, COLUP0, text, 0};
+        ops[n++] = {21, COLUP1, text, 0};
+        ops[n++] = {66, HMBL, (uint8_t)((h & 15) << 4), 0};
+        ops[n++] = {69, HMP1, RIGHT_8, 0};
+        n = insert36(ops, n, {(uint8_t)s, RESBL, 0, 1});
+        if (s >= 24 && fits36(ops, n)) {
+            emit36(ops, n);
+            return;
+        }
+    }
+}
+
+// position an object: a strobe and a fine move for line 6's HMOVE (tiamat's
+// positioningTiaElement), from the start of a line
+static void position36(uint8_t res, uint8_t hm, int x) {
+    vcsNop2n(2);
+    for (; x >= 15; x -= 15) {
+        vcsNop2();
+        vcsJmp3();
+    }
+    vcsLda2((((x - 15) ^ 7) << 4) & 0xF0);
+    vcsSta3(hm);
+    vcsJmp3();
+    vcsNop2n(4);
+    vcsSta3(res);
+}
+
+#define PAD_TOP36 4
+#define PAD_BOTTOM36 (SCREEN_Y - 3 - PAD_TOP36 - 1 - TEXT_ROWS * ROW_LINES)
+static_assert(PAD_BOTTOM36 >= 0, "too many text rows for the screen");
+
+void textKernel() {
+
+    if (scrollShown < 0)
+        packScreen();
+
+    bool ntsc = activeSystem == SYSTEM_NTSC;
+    uint8_t backCol = ntsc ? NTSC_BACK : PAL_BACK;
+    uint8_t textCol = ntsc ? NTSC_TEXT : PAL_TEXT;
+    uint8_t headerCol = ntsc ? NTSC_HEADER : PAL_HEADER;
+    uint8_t headerTextCol = ntsc ? NTSC_HEADER_TEXT : PAL_HEADER_TEXT;
+
+    // even frames start each row with type A, odd with B
+    bool even = (textFrame++ & 1) == 0;
+
+    vcsEndOverblank();
+    vcsSta3(WSYNC);
+    vcsSta3(WSYNC);
+    vcsSta3(WSYNC);
+    vcsSta3(WSYNC);
+
+    // line 1: three copies of each player and missile, an 8-pixel black
+    // border each side (over the HMOVE combs), everything else off
+    vcsWrite5(NUSIZ0, 3);
+    vcsWrite5(NUSIZ1, 3);
+    vcsWrite5(CTRLPF, 0x05); // reflected, playfield over the players, a 1-pixel ball
+    vcsWrite5(PF0, 0x30);
+    vcsWrite5(PF1, 0);
+    vcsWrite5(PF2, 0);
+    vcsWrite5(COLUPF, 0);
+    vcsWrite5(GRP0, 0);
+    vcsWrite5(GRP1, 0);
+    vcsWrite5(ENAM0, 0);
+    vcsWrite5(ENAM1, 0);
+    vcsWrite5(ENABL, 0);
+    vcsSta3(WSYNC);
+
+    // lines 2-4: P1 at 64, the missiles at 143 (147 on odd frames, where the
+    // first row's extra HMOVE moves them 4 left)
+    position36(RESPONE, HMP1, 64);
+    vcsWrite5(VDELP0, 0);
+    vcsWrite5(VDELP1, 0);
+    vcsWrite5(REFP0, 0);
+    vcsWrite5(REFP1, 0);
+    vcsSta3(WSYNC);
+    position36(RESM0, HMM0, even ? 143 : 147);
+    vcsSta3(WSYNC);
+    position36(RESM1, HMM1, even ? 143 : 147);
+    vcsSta3(WSYNC);
+
+    // line 5: the ball for the header row, in KERNEL_2 lines 4 left of where
+    // KERNEL_1 lines show it; on odd frames the line before the header row
+    // moves it 4 left too. Line 6's HMOVE moves it h left.
+    {
+        int target = ballScreen36(0) - 4 + (even ? 0 : 4);
+        int h = -8, s = 0;
+        for (; h <= 7; h++) {
+            int p = target + h;
+            s = (p + BALL_BASE36) / 3;
+            if ((p + BALL_BASE36) % 3 == 0 && s - 2 - 8 >= 2)
+                break;
+        }
+        vcsWrite5(HMBL, (uint8_t)((h & 15) << 4)); // 5
+        sleep36(s - 2 - 3 - 5);                     // stream cycle s is line cycle s - 2
+        vcsSta3(RESBL);
+        vcsSta3(WSYNC);
+    }
+
+    // line 6: the fine moves, the header's colours, the kernel's motion, and
+    // A, X and Y loaded with the bus-stuffing masks, which nothing after this
+    // may change (on hardware vcsWrite3 takes the bits it cannot stuff from them)
+    vcsSta3(HMOVE);
+    vcsLda2(headerTextCol);
+    vcsSta3(COLUP0);
+    vcsSta3(COLUP1);
+    vcsWrite5(COLUBK, headerCol);
+    vcsWrite5(VBLANK, 0);
+    vcsWrite5(HMP0, LEFT74_14);
+    vcsLda2(LEFT74_4); // and right 4 at the start of a line: no net motion
+    vcsSta3(HMM0);
+    vcsSta3(HMM1);
+    vcsSta3(HMBL);
+    vcsWrite5(HMP1, RIGHT_8);
+    vcsLdaForBusStuff2();
+    vcsLdxForBusStuff2();
+    vcsLdyForBusStuff2();
+    vcsSta3(WSYNC);
+
+    for (int i = 0; i < PAD_TOP36; i++)
+        vcsSta3(WSYNC);
+
+    // the line before the header: a B row needs KERNEL_1's last HMOVE
+    if (even)
+        sleep36(74);
+    else {
+        sleep36(71);
+        vcsSta3(HMOVE); // 74
+    }
+    // from here each line's stream starts at cycle 74 of the line before: its
+    // first strobe completes at cycle 1
+
+    for (int r = 0; r < TEXT_ROWS; r++) {
+        bool a = (r & 1) == !even;
+        drawRow36(rows36[r], a, r ? textCol : headerTextCol);
+        if (r + 1 < TEXT_ROWS) {
+            if (a)
+                endRowA36(ballScreen36(r + 1), backCol, textCol);
+            else
+                endRowB36(ballScreen36(r + 1), backCol, textCol);
+        } else {
+            vcsSta3(RESP0);
+            vcsWrite3(GRP0, 0);
+            vcsWrite3(GRP1, 0);
+            vcsWrite3(ENABL, 0);
+            vcsSta3(WSYNC);
+        }
+    }
+
+    for (int i = 0; i < PAD_BOTTOM36; i++)
+        vcsSta3(WSYNC);
+
+    vcsWrite5(VBLANK, 2);
+
+    swcha_prev = swcha;
+    inpt4_prev = inpt4;
+    swcha = vcsRead4(SWCHA);
+    vcsNop2();
+    inpt4 = vcsRead4(INPT4);
+    vcsNop2();
+    swchb_prev = swchb;
+    swchb = vcsRead4(SWCHB);
+    vcsNop2();
+
+#ifdef TEXTKERNEL_FRAME_HOOK
+    TEXTKERNEL_FRAME_HOOK(); // the program's own end-of-frame work, while the 6507 still runs the stream
+#endif
+    vcsStartOverblank();
+}
+
+#else // TEXT_COLUMNS == 32
 
 // The two scanline patterns, PlusCart's _KERNEL_A and _KERNEL_B with every
 // sprite store a 3-cycle bus-stuffed write (vcsWrite3: Y holds $FF) completing

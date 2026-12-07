@@ -3,12 +3,15 @@
 Text screens for the Atari 2600, for ARM cartridges that run ELF programs
 through vcsLib (PlusCart, UnoCart, Duo). They show a scrolling text in the
 PlusCart menu's font, 13 rows down plus a header row, drawn with the two
-player sprites (and, with 32 columns, missile 0). Two kernels, chosen at build time:
+player sprites (and, with 32 or 36 columns, the missiles). Three kernels, chosen at build time:
 
-- **32 columns** (the default): the PlusCart menu kernel, 128 pixels across,
+- **32 columns**: the PlusCart menu kernel, 128 pixels across,
   with missile 0 drawing the three pixel columns the original cannot.
   Text can be **fixed-width or proportional**, switchable paragraph by
   paragraph.
+- **36 columns** (the default): Omegamatrix's 36-character kernel (February
+  2021), 144 pixels across, with the ball lighting a pixel per row the
+  sprites cannot. Text can be **fixed-width or proportional**.
 - **40 columns**: generated scanline templates covering all 160 pixels.
   Text is **fixed-width only**.
 
@@ -19,6 +22,14 @@ player sprites (and, with 32 columns, missile 0). Two kernels, chosen at build t
 32 columns, fixed-width:
 
 ![Franklin's letter, fixed-width, 32-column kernel](doc/screenshot-32-fixed.png)
+
+36 columns, proportional:
+
+![Ten modern quotations, proportional, 36-column kernel](doc/screenshot-36-proportional.png)
+
+36 columns, fixed-width:
+
+![Ten modern quotations, fixed-width, 36-column kernel](doc/screenshot-36-fixed.png)
 
 40 columns (always fixed-width):
 
@@ -44,28 +55,65 @@ starts it in Gopher2600 if the emulator is found (see the makefile).
 
 Controls: up and down scroll a line, left and right a page, with auto-repeat.
 
-### Switching between 32 and 40 columns
+### Switching between 32, 36 and 40 columns
 
-Set `TEXT_COLUMNS` at the top of `textkernel/text.h` to `32` or `40` and rebuild,
-or pass it to make: `make -B TEXT_COLUMNS=40`. Any other value is a compile error.
+Set `TEXT_COLUMNS` at the top of `textkernel/text.h` to `32`, `36` or `40` and rebuild,
+or pass it to make: `make -B TEXT_COLUMNS=36`. Any other value is a compile error.
 
-| | 32 columns | 40 columns |
-|---|---|---|
-| kernel | PlusCart menu kernel + missile 0 | generated templates (`text40.inc`) |
-| pixels | 128 (screen 16-143) | 160 |
-| fixed-width | yes | yes |
-| proportional | yes, if `TEXT_LAYOUT_PROPORTIONAL` is 1 | no (always fixed-width) |
+| | 32 columns | 36 columns | 40 columns |
+|---|---|---|---|
+| kernel | PlusCart menu kernel + missile 0 | Omegamatrix's 36-character kernel | generated templates (`text40.inc`) |
+| pixels | 128 (screen 16-143) | 144 (screen 8-151) | 160 |
+| fixed-width | yes | yes | yes |
+| proportional | yes, if `TEXT_LAYOUT_PROPORTIONAL` is 1 | yes, if `TEXT_LAYOUT_PROPORTIONAL` is 1 (some extra spacing, below) | no (always fixed-width) |
+
+The 36-column kernel is Omegamatrix's
+[36 Character Kernel (redux)](https://forums.atariage.com/topic/317204-36-character-kernel-redux/),
+the February 2021 version, with its cycle schedule taken from DChristianson's ELF port in
+[tiamat](https://github.com/DChristianson/tiamat) (MIT). It strobes RESP0 four times a line,
+writes one GRP0 value while the previous copy is still being drawn (the "morph"), and draws
+the one pixel that P0 cannot reach with a missile. Here every store is bus-stuffed
+(`vcsWrite3`) and completes on the original's cycle, so the original's loads are no longer
+needed. That frees cycles for the ball (below), and the original's PHP/PHA trick for turning
+the missile off becomes a plain store of 0. The original spends two scanlines between text
+rows; this version spends one, so 14 rows fit in 192 lines. The black 8-pixel border at each side (PF0) hides the HMOVE combs.
+
+The 36-column kernel never draws six of its 144 layout pixels: 0, 16, 32, 48, 112 and 128,
+measured in Gopher2600 by lighting every pixel the kernel can reach. Four others (24, 40, 120
+and 136) are reached by two character pairs, and only one of them draws each, so they are not
+brighter than the rest. Fixed-width text keeps all ten of these pixels on its blank gap columns.
+Proportional text cannot, so a glyph whose ink would land on a dark pixel moves right until it
+clears, and the layout then spreads that move over the gaps before it: over the word spaces
+where there are any, otherwise between the letters.
+
+The ball lights one of the dark pixels 16, 32 and 48 in each row: the first one the row's
+text needs, which is then not dodged. The ball takes the playfield's colour, which is black
+for the border, so the ball is shown only on KERNEL_1 lines. Those lines set COLUPF to the
+text colour at their start, where their HMOVE comb blacks out the left border anyway, and set
+it back to black at cycle 63, before the right border. Lit on one line type, the ball is
+drawn as often as the sprites' pixels. The line before each row places the ball with a RESBL
+strobe and a fine move:
+
+- after a type A row, that line's own late HMOVE moves it, with a temporary HMBL that the
+  next line restores;
+- after a type B row, the next row's first early HMOVE moves it, and HMBL is restored at
+  cycle 22 while that HMOVE is still moving things. Only moves of up to 4 left are used,
+  which finish before then.
+
+The missiles can't light the other dark pixels. They have three copies each (NUSIZ is shared
+with the players), and would need an enable write between copies in the busiest part of the
+line. So lines still have some uneven spacing, mostly between words.
 
 ### Fixed-width and proportional text
 
 - **Fixed-width**: 4-pixel cells as the PlusCart menu uses (a gap column then
-  3 glyph columns), 32 or 40 to a line, from the font's own `fixed` glyphs.
+  3 glyph columns), 32, 36 or 40 to a line, from the font's own `fixed` glyphs.
 - **Proportional**: each glyph has its own width (1 to 8 pixels) plus a
-  1-pixel spacer unless the font flags it `nospace`. 32-column kernel only.
+  1-pixel spacer unless the font flags it `nospace`. 32- and 36-column kernels only.
 
 Which one is used:
 
-- `TEXT_LAYOUT_PROPORTIONAL` in `textkernel/text.h` (or on the make line) (32 columns only): `1` allows
+- `TEXT_LAYOUT_PROPORTIONAL` in `textkernel/text.h` (or on the make line) (32 and 36 columns): `1` allows
   proportional text, `0` forces fixed-width throughout, whatever the text
   asks for. The 40-column kernel ignores it and is always fixed-width.
 - The `mode` argument to `textSet` (in `textdraw.cpp`), `TEXT_PROPORTIONAL`
@@ -101,7 +149,7 @@ submodule, and include its makefile fragment:
 
     include path/to/textkernel/textkernel.mk
 
-    TEXT_COLUMNS = 32                      # optional: 32 or 40
+    TEXT_COLUMNS = 32                      # optional: 32, 36 or 40
     SOURCES += $(TEXTKERNEL_SOURCES)
     HEADERS += $(TEXTKERNEL_HEADERS)
     CFLAGS  += $(TEXTKERNEL_CFLAGS) -Ipath/to/vcsLib/inc
