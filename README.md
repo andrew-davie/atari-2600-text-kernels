@@ -79,9 +79,6 @@ elsewhere, pass its directory: `make TOOLCHAIN=/path/to/bin/ textdraw.bin`.
 starts it in Gopher2600 if the emulator is found (see the makefile).
 
 Controls: up and down scroll a line, left and right a page, with auto-repeat.
-Each frame lights half the pixels, so the text scrolls only on every 4th
-frame, always on the same phase: every scroll position is shown for whole
-frame pairs. Held, the stick repeats every 4 frames.
 
 ### Switching between 32, 36 and 40 columns
 

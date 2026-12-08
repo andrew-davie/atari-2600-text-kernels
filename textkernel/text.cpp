@@ -1110,23 +1110,16 @@ static void packScreen(int rows = TEXT_ROWS) { // the first rows only: the rest 
 // input
 
 #define REPEAT_DELAY 15 // frames the stick is held before it repeats
-#define REPEAT_RATE 4   // then frames between repeats: a whole scroll cycle (SCROLL_FRAME)
+#define REPEAT_RATE 4   // then frames between repeats
 
 // 40 columns: rows alternate templates (see switchLine40)
 #ifndef ALTERNATE40
 #define ALTERNATE40 (TEXT_WIDE && !BALL_FILL40)
 #endif
 
-#if TEXT_WIDE
-#define SCROLL_FRAME (ALTERNATE40 ? 1 : 0) // the first body row on template 0
-#else
-#define SCROLL_FRAME 0 // rows start with pattern A
-#endif
-
 void textUpdate() {
 
     static int held = 0;
-    static int pending = 0; // a step waiting for the start of a frame pair
 
     int maxScroll = lineCount - TEXT_BODY_ROWS;
     if (maxScroll < 0)
@@ -1147,23 +1140,13 @@ void textUpdate() {
     else {
         bool move = held == 0 || (held >= REPEAT_DELAY && (held - REPEAT_DELAY) % REPEAT_RATE == 0);
         held++;
-        if (move)
-            pending += step;
-    }
-
-    // The text scrolls only on every 4th frame, one whose first body row
-    // draws with template 0 (40 columns: row r uses parity ^ (r & 1), so
-    // that is an odd frame) or pattern A first (32 and 36 columns: an even
-    // frame). Each frame lights half the pixels and its partner the other
-    // half, so every position is shown for whole frame pairs, always starting
-    // on the same phase. Held, it moves every REPEAT_RATE (4) frames, in step.
-    if (pending && (textFrame & 3) == SCROLL_FRAME) {
-        scroll += pending;
-        pending = 0;
-        if (scroll < 0)
-            scroll = 0;
-        if (scroll > maxScroll)
-            scroll = maxScroll;
+        if (move) {
+            scroll += step;
+            if (scroll < 0)
+                scroll = 0;
+            if (scroll > maxScroll)
+                scroll = maxScroll;
+        }
     }
 
     // the marquee steps before an even frame, so each position is shown for
