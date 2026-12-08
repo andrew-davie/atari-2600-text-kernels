@@ -159,7 +159,7 @@ undrawn pixels, so it never dodges.
 **36-column proportional is deprecated.** It is functional (no ink is lost in the
 body text), but the gaps dodging leaves are visible: words a pixel or two further
 apart here and there, and small breaks inside words at the start of a line. The
-marquee header also shows its thin gaps (below). Use 32 columns for proportional
+marquee header is drawn fixed-width (below). Use 32 columns for proportional
 text, or 36 columns fixed-width. It stays in the build for now; new work should not
 rely on it.
 
@@ -176,22 +176,16 @@ without the marquee is cut short.
 |---|---|---|
 | fixed-width | 4 pixels every 8 frames | none |
 | proportional, 32 columns | 1 pixel every 2 frames | none |
-| proportional, 36 columns | 4 pixels every 8 frames | wherever a glyph's ink lands on an undrawn pixel |
 
 - **Fixed-width** moves a whole cell at a time, and the loop's length is a whole
   number of cells, so the gap columns stay on the undrawn pixels at every position.
 - **Proportional** moves a pixel at a time, which is smooth on 32 columns, where every
   pixel is drawn.
-- **Proportional on 36 columns** is not dodged. As the text slides across the
-  six undrawn columns, the ink that crosses them is lost, which shows as thin vertical
-  gaps through the header that stay put while the text moves past. Dodging at each
-  step was tried: wide glyphs (`w`, `m`, `Q`, `T`) have to jump 3 to 5 pixels to
-  clear a column, pushing the glyphs after them, so word spaces opened and closed
-  as the text moved. That looked worse than the gaps, so it was dropped. Instead it
-  steps as fixed-width does, 4 pixels every 8 frames. The undrawn pixels are all
-  multiples of 4, so only ink columns on a multiple of 4 can ever be lost, and a
-  missing column holds still for the step and jumps with the text. The gaps are
-  still there, but hard to see.
+- **Proportional on 36 columns** cannot be scrolled without losing ink on the six
+  undrawn columns, and dodging at each step (wide glyphs jumping 3 to 5 pixels)
+  made word spaces open and close. So there a header that scrolls is drawn
+  fixed-width, and steps as fixed-width does. A header that fits, or one too wide
+  with the marquee off (cut short), stays proportional.
 
 A marquee step repacks only the header row, which keeps each overblank's work small.
 Each position is shown for a whole frame pair, since each kernel draws half the pixels

@@ -101,6 +101,12 @@ static bool marqueeOn = false;  // textKernel's flag
 static int headerWidth = 0;     // the header's width laid out in one run (see marqueeBits)
 static int marqueeShift = 0;    // pixels scrolled
 static bool marqueeLayout = false; // laying out the marquee: no stepping round dark pixels
+#if TEXT_COLUMNS == 36
+// a proportional marquee loses ink on the undrawn pixels: a proportional
+// header that scrolls is drawn fixed-width, whose gap columns stay on them;
+// one that fits stays proportional (0: the header is fixed-width anyway)
+static int headerWidthProp = 0, headerWidthFixed = 0;
+#endif
 #define MARQUEE_RUNNING (marqueeOn && headerWidth > TEXT_PIXELS)
 
 // a row's glyph lines as bitmaps (see rowBits)
@@ -369,6 +375,10 @@ void textSet(const char *header, const char *body, int mode) {
     bool fixed = mode == TEXT_FIXED || !TEXT_PROPORTIONAL_OK;
     headerFixed = fixed;
     headerWidth = marqueeBits(headerLine, fixed, 0, 0, 0);
+#if TEXT_COLUMNS == 36
+    headerWidthProp = fixed ? 0 : headerWidth;
+    headerWidthFixed = fixed ? headerWidth : marqueeBits(headerLine, true, 0, 0, 0);
+#endif
     marqueeShift = 0;
 
     // word wrap: fill each line with as many whole words as fit its pixels,
@@ -1133,13 +1143,23 @@ void textUpdate() {
     }
 
     // the marquee steps before an even frame, so each position is shown for
-    // a whole frame pair (a fixed header steps 4 pixels every 8 frames, as
-    // does any 36-column header: its proportional repack is slow); turned off, the header goes back to its start
+    // a whole frame pair (a fixed header steps 4 pixels every 8 frames);
+    // turned off, the header goes back to its start
     bool repack = false;
+#if TEXT_COLUMNS == 36
+    if (headerWidthProp) {
+        bool fixed = marqueeOn && headerWidthProp > TEXT_PIXELS;
+        if (fixed != headerFixed) {
+            headerFixed = fixed;
+            headerWidth = fixed ? headerWidthFixed : headerWidthProp;
+            marqueeShift = 0;
+            repack = true;
+        }
+    }
+#endif
     if (MARQUEE_RUNNING) {
-        bool coarse = headerFixed || TEXT_COLUMNS == 36;
-        if (!(textFrame & (coarse ? 7 : 1))) {
-            marqueeShift = (marqueeShift + (coarse ? 4 : 1)) % (headerWidth + MARQUEE_GAP);
+        if (!(textFrame & (headerFixed ? 7 : 1))) {
+            marqueeShift = (marqueeShift + (headerFixed ? 4 : 1)) % (headerWidth + MARQUEE_GAP);
             repack = true;
         }
     } else if (marqueeShift) {
