@@ -168,18 +168,28 @@ void textUpdate(void) {
     int maxScroll = lineCount - TEXT_BODY_ROWS;
     if (maxScroll < 0)
         maxScroll = 0;
+    static int pending; // a step waiting for the start of a frame pair
     if (p0_u)
-        scroll--;
+        pending--;
     else if (p0_d)
-        scroll++;
+        pending++;
     else if (p0_l)
-        scroll -= TEXT_BODY_ROWS;
+        pending -= TEXT_BODY_ROWS;
     else if (p0_r)
-        scroll += TEXT_BODY_ROWS;
-    if (scroll > maxScroll)
-        scroll = maxScroll;
-    if (scroll < 0)
-        scroll = 0;
+        pending += TEXT_BODY_ROWS;
+    // Scroll only before the first frame of a pair (textPack flips the
+    // parity to 0 for it): each frame lights half the pixels and its partner
+    // the other half, so a scroll between the two would show half of each
+    // position for a frame. The framework repeats every 8 frames, an even
+    // number.
+    if (pending && parity == 1) {
+        scroll += pending;
+        pending = 0;
+        if (scroll > maxScroll)
+            scroll = maxScroll;
+        if (scroll < 0)
+            scroll = 0;
+    }
     // the rest of the body, in the time the rows leave: wrapping a line
     // takes about a third of packing a row
     int rows = repack(6);

@@ -47,21 +47,21 @@ combine two consecutive frames, as the eye does.)
 Harmony, Melody and the UnoCart/PlusCart family's CDFJ+ support. It is built
 with DASM on Craig Daniels' CDFJ+ template. Here the 6507 runs PlusCart's
 original A and B lines from ROM, each patched immediate replaced by a fast
-fetch from a data stream that the ARM prepares. Text is proportional
-(default) or fixed-width (`make LAYOUT=fixed`).
+fetch from a data stream that the ARM prepares. Text is fixed-width
+(default) or proportional (`make LAYOUT=proportional`).
 
 CDFJ+ has no bus stuffing, so the missile that fills the PlusCart menu's
 three undrawn columns does not fit. Fixed-width text keeps those columns on
 its gap columns and loses nothing. Proportional glyphs step off them, which
 leaves uneven gaps, as on the 36-column ELF kernel.
 
+CDFJ+, 32 columns, fixed-width (the default):
+
+![Franklin's letter, fixed-width, CDFJ+ 32-column kernel](doc/screenshot-cdfj-32-fixed.png)
+
 CDFJ+, 32 columns, proportional:
 
 ![Franklin's letter, proportional, CDFJ+ 32-column kernel](doc/screenshot-cdfj-32-proportional.png)
-
-CDFJ+, 32 columns, fixed-width:
-
-![Franklin's letter, fixed-width, CDFJ+ 32-column kernel](doc/screenshot-cdfj-32-fixed.png)
 
 ## Building
 
@@ -79,6 +79,9 @@ elsewhere, pass its directory: `make TOOLCHAIN=/path/to/bin/ textdraw.bin`.
 starts it in Gopher2600 if the emulator is found (see the makefile).
 
 Controls: up and down scroll a line, left and right a page, with auto-repeat.
+Each frame lights half the pixels, so the text scrolls only on every 4th
+frame, always on the same phase: every scroll position is shown for whole
+frame pairs. Held, the stick repeats every 4 frames.
 
 ### Switching between 32, 36 and 40 columns
 
@@ -343,12 +346,44 @@ The templates were found by `tools/search40.py` and are emitted by
 `tools/gen40.py`, which also holds the rules and the alternatives that were
 tried and rejected.
 
+Each template draws about half the columns, so on its own a frame lights
+half of every row and leaves the other half dark. With every row on the same
+template, whole vertical bands of columns flash at 30 Hz. So the rows
+alternate templates instead, and a frame lights a checkerboard of column
+groups, which flickers far less noticeably. Two frames still light every
+pixel exactly once, and the combined picture is pixel-for-pixel the same as
+before.
+
+The template follows the line of text, not the screen row: body row r uses
+template `parity ^ (r & 1) ^ (scroll & 1)`, and the header (which does not
+scroll) uses `parity`. Without the scroll's bit, scrolling a line would move
+each line of text onto a row with the same template it had on the frame
+before, showing the same half of every letter twice and the other half not
+at all. With it, every line of text alternates halves on consecutive frames,
+so letters stay whole as they scroll.
+
+Between rows, a **switch line** takes the place of the hand-over line. It is
+blank, and re-parks the players where the next row's template expects them,
+with strobes at fixed cycles (a strobe completing at cycle c parks a player
+at 3c - 63). Template 1's P0 at 73 is not a strobe position: it is strobed to
+75 and moved 2 pixels left by an HMOVE late in the line (HMP0 `$D0`, cycle 69,
+measured in Gopher2600). `ALTERNATE40` in `text.cpp` turns this off. The ball
+fill experiment uses the same lines for its ball, so the two cannot be built
+together.
+
 ## Status
 
-Verified in Gopher2600 (NTSC). Not yet run on hardware: the kernel needs the
-cartridge's bus stuffing (`vcsWrite3`), and the copy rules and the two timing
-hazards noted in `text.cpp` are as the emulator behaves. PAL has the colours
-but is untested.
+Verified in Gopher2600, NTSC and PAL, for every kernel and layout (32 and 36
+columns proportional and fixed-width, 40 columns). Not yet run on hardware:
+the kernel needs the cartridge's bus stuffing (`vcsWrite3`), and the copy
+rules and the two timing hazards noted in `text.cpp` are as the emulator
+behaves.
+
+One binary serves every console: the firmware reports it (`MP_SYSTEM_TYPE`)
+and `activeSystem` follows. NTSC runs a 262-line frame with NTSC colours.
+PAL runs a 312-line frame (the kernel adds 25 blank lines above the picture
+and 25 below) with PAL colours. PAL60 runs the 262-line frame with PAL
+colours.
 
 One quirk of the emulator is worked around in `text.cpp`: its ELF loader
 silently drops a relocation whose address falls outside the memory it has
@@ -360,7 +395,8 @@ picture at pixel 159. An emulator's CRT effects (Gopher2600's blur and curvature
 pixel-perfect mode is on) or a television's overscan can hide that pixel;
 the TIA output is complete.
 
-The CDFJ+ version is verified in Gopher2600 (NTSC) only.
+The CDFJ+ version is verified in Gopher2600, NTSC, PAL and PAL60. It needs a
+ROM per TV type (`make variants` in `cdfj/` builds all six).
 
 ## Credits
 

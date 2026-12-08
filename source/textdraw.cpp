@@ -90,9 +90,11 @@ extern "C" int elf_main(uint32_t *args) {
     vcsCopyOverblankToRiotRam();
     vcsStartOverblank();
 
-    // the console the firmware found us on: it decides the colours
+    // the console the firmware found us on: it decides the colours and the frame
     auto systemType = args[MP_SYSTEM_TYPE];
-    activeSystem = (systemType == ST_NTSC_2600 || systemType == ST_NTSC_7800) ? SYSTEM_NTSC : SYSTEM_PAL;
+    activeSystem = (systemType == ST_NTSC_2600 || systemType == ST_NTSC_7800) ? SYSTEM_NTSC
+                   : systemType == ST_PAL60_2600                                ? SYSTEM_PAL60
+                                                                                : SYSTEM_PAL;
 
     // the header row: the title at the left, the author at the right
     textSet(DEMO_HEADER, SAMPLE_BODY, TEXT_PROPORTIONAL);

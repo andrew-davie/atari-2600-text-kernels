@@ -6,6 +6,7 @@ _ROMs/
 main/bin/
 build/
 output/
+roms/
 
 *.lst
 *.sym

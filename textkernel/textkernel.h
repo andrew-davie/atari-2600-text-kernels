@@ -40,16 +40,18 @@
 #endif
 
 #ifndef TEXTKERNEL_HOST
-// The picture: 160 pixels across, 192 scanlines down (NTSC and PAL alike here;
-// the frame is 262 lines in both, PAL just runs it at 50Hz with PAL colours).
+// The picture: 160 pixels across, 192 scanlines down on every console. The
+// frame is 262 lines on NTSC and PAL60, 312 on PAL (the kernel adds 25 blank
+// lines above the picture and 25 below).
 #define SCREEN_X 160
 #define SCREEN_Y 192
 
 enum System {
-    SYSTEM_NTSC,
-    SYSTEM_PAL,
+    SYSTEM_NTSC,  // 262 lines, NTSC colours
+    SYSTEM_PAL,   // 312 lines, PAL colours
+    SYSTEM_PAL60, // 262 lines, PAL colours
 };
-extern System activeSystem; // the console: decides the colours; NTSC until set
+extern System activeSystem; // the console: decides the colours and the frame; NTSC until set
 
 // The controller and console switches, read by the kernel at the end of each
 // frame; the previous frame's values are kept so edges can be detected. See

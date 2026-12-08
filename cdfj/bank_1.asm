@@ -35,10 +35,6 @@ blank_scanlines_aud_1				;can use .blank_scanlines_aud in any bank
 ; 192 lines: 4 setup, 4 of header colour, the header row, a gap line, 13 body
 ; rows of 13 lines (12 glyph lines and a blank one), 1 blank.
 
-TEXT_BACK		= $00
-TEXT_TEXT		= $08
-TEXT_HEADER		= $04
-TEXT_HEADER_TEXT	= $0A
 TEXT_BODY_ROWS		= 13
 
 	MAC SLEEP			; cycles (not 1)
@@ -121,6 +117,16 @@ TEXT_BODY_ROWS		= 13
 	LINE_B
 	ENDM
 
+; X = the colour column: tv_type's, or PAL's on a PAL60 build (its frame is
+; the 60 Hz one, tv_type 0, with the PAL colours)
+	MAC TEXT_COLOURS
+	IFCONST TEXT_PAL60
+	ldx #1
+	ELSE
+	ldx tv_type
+	ENDIF
+	ENDM
+
 kernel_00
 	sta WSYNC			;		line 1: VBLANK on while the sprites are placed
 	lda #2
@@ -159,9 +165,10 @@ kernel_00
 	sta ENAM0
 	sta ENAM1
 	sta ENABL
-	lda #TEXT_HEADER
+	TEXT_COLOURS			;		colours: 0 NTSC, 1 PAL, 2 SECAM
+	lda text_header,x
 	sta COLUBK
-	lda #TEXT_HEADER_TEXT
+	lda text_header_text,x
 	sta COLUP0
 	sta COLUP1
 	sta WSYNC			;		line 4
@@ -178,9 +185,10 @@ kernel_00
 
 	jsr text_row			;		the header
 
-	lda #TEXT_BACK			;		in its blank line
+	TEXT_COLOURS			;		in its blank line
+	lda text_back,x
 	sta COLUBK
-	lda #TEXT_TEXT
+	lda text_text,x
 	sta COLUP0
 	sta COLUP1
 	sta WSYNC			;		a gap line
@@ -231,6 +239,18 @@ text_row_done
 
 text_hmp0			;		P0: even frames to 0, odd to 3
 	.byte #$60, #$30
+
+; colours by tv_type: NTSC, PAL, SECAM. The text area is brown ($F2 NTSC,
+; $22 PAL); SECAM takes its colour from the luminance bits alone (2 blue,
+; 14 white), so it has white on black under a blue header.
+text_back
+	.byte #$F2, #$22, #$00
+text_text
+	.byte #$08, #$0A, #$0E
+text_header
+	.byte #$04, #$04, #$02
+text_header_text
+	.byte #$0A, #$0A, #$0E
 ;@@@@@@@@@@@@@@@@@@@@@@@@@@@ Kernel 00: 32-column text @@@@@@@@@@@@@@@@@@@@@@@@
 ;@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 

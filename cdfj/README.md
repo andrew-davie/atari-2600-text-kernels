@@ -1,6 +1,6 @@
 # 32-column text, CDFJ+
 
-![proportional](../doc/screenshot-cdfj-32-proportional.png)
+![fixed-width](../doc/screenshot-cdfj-32-fixed.png)
 
 The 32-column text kernel as a CDFJ+ ROM (64K, driver version 48), built on
 Craig Daniels' CDFJ+ template
@@ -15,26 +15,79 @@ store costs 5 cycles. The PlusCart menu's three undrawn pixel columns
 (logical 88, 104 and 120) therefore stay dark. They fall on the blank gap
 column of a fixed-width cell, so fixed-width text loses nothing. A
 proportional glyph whose ink would land on one moves right until it clears,
-which leaves uneven gaps near those columns.
+which leaves uneven gaps near those columns (see "Proportional text must
+dodge three pixels" below).
 
-Text is proportional by default; `make LAYOUT=fixed` builds 32 fixed-width
-columns.
+Text is fixed-width, 32 columns, by default. `make LAYOUT=proportional` builds
+proportional text, with those uneven gaps.
 
 ## Building
 
 Needs `arm-none-eabi-gcc` (see `TOOLCHAIN` in the Makefile) and DASM at
 `../../dasm/bin/dasm`, beside this repo.
 
-    make            # output/cdfj+_template.bin, proportional
-    make LAYOUT=fixed
+    make            # output/cdfj+_template.bin, fixed-width
+    make LAYOUT=proportional
     make gopher     # build and run in Gopher2600
+    make variants   # every layout and TV type, into roms/:
+                    #   text32_{fixed,proportional}_{ntsc,pal,pal60}.bin
 
-`TV_TYPE` (Makefile) is `NTSC` by default. `NTSC` and `PAL` set the frame to
-60 or 50 Hz. `AUTO` keeps the template's startup timing, but its two
+`TV_TYPE` (Makefile) is `NTSC` by default. `NTSC`, `PAL` and `PAL60` set the
+frame (262 lines at 60 Hz, 312 at 50 Hz, or 262 at 60 Hz) and the colours:
+the text area is brown (`$F2` NTSC, `$22` PAL and PAL60) under a grey header.
+A ROM is built for one TV type, unlike the ELF version, which asks the
+firmware. `AUTO` keeps the template's startup timing, but its two
 measurements are only about 1% apart. This build's code layout alone made
 Gopher2600 read PAL.
 
-Controls: up and down scroll a line, left and right a page.
+Controls: up and down scroll a line, left and right a page. A scroll waits
+for the start of a frame pair, so every scroll position is shown for whole
+pairs; held, the stick repeats every 8 frames.
+
+## Proportional text must dodge three pixels
+
+This kernel never draws logical pixels 88, 104 and 120 (screen 104, 120
+and 136). Proportional text has to keep ink off them, or strokes go missing.
+
+**Why they are dark.** Each line type draws 8 of the 16 eight-pixel pairs.
+Line A re-strobes RESP0 at cycles 50 and 56, so its copies of P0 for pairs
+11, 13 and 15 start a pixel late. The packer takes those bytes a pixel along,
+so each covers pixels 8p+1 to 8p+8. Their first pixels (88, 104 and 120) are
+then covered by no copy, on either line type or either frame. The last
+pixel of each shifted pair belongs to the next pair, which line B draws, so
+the packer clears it to avoid lighting it twice.
+
+The ELF version lights these three pixels with missile 0, parked at screen
+104 with NUSIZ0 = 3 (three copies 16 apart). That needs three ENAM0 writes
+in line A between cycles 47 and 71, a stretch of back-to-back stores. With
+bus stuffing each write is a single 3-cycle store. On CDFJ+ every data byte
+needs a 2-cycle fast-fetch load first, and that stretch has no free cycles
+for those loads, so the missile cannot be added.
+
+**Fixed-width text** needs nothing. Cells are 4 pixels wide with the gap
+column first, and 88, 104 and 120 are multiples of 4, so they always fall on
+gap columns.
+
+**Proportional text** dodges, in `place()` in `main/text.c`:
+
+- Each glyph's ink columns are the OR of its 12 rows (`inks[]`, made in
+  `textSet`).
+- `darkHit()` checks whether ink drawn from pixel x lands on 88, 104 or 120.
+  Glyphs wholly before 81 or after 120 skip the check.
+- While it does, the glyph moves right a pixel. The pen moves with it, so
+  everything after keeps its spacing from the moved glyph.
+- The check uses where the glyph is drawn. A comma is drawn a pixel left of
+  its pen (into the gap after the previous glyph), so it is checked there.
+- Wrapping uses the same `place()`, so line breaks account for the moves.
+  The header is laid out the same way.
+
+**The cost** is a gap of a pixel or more before a glyph that moved. These
+gaps show up mid-word near the three columns ("inclinati ons", "CD FJ+").
+The 36-column ELF kernel has the same problem and hides most of it by
+spreading each move over the word spaces before it (`spread36` in
+`../textkernel/text.cpp`). That is not ported here: it would mean laying out
+each line twice, and packing a row already takes most of an ARM call (see
+below).
 
 ## The files
 

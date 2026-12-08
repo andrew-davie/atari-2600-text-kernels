@@ -57,7 +57,9 @@ System activeSystem = SYSTEM_NTSC;
 #define PAD_BOTTOM (SCREEN_Y - PAD_TOP - HEADER_GAP - TEXT_ROWS * ROW_LINES)
 static_assert(PAD_BOTTOM >= 0, "too many text rows for the screen");
 
-// PlusCart menu colours
+// The PlusCart menu's blue, with a darker blue header. (On black the HMOVE
+// combs at the left and the 36-column kernel's black border would vanish;
+// on blue they show.)
 enum {
     NTSC_BACK = 0x92,
     NTSC_TEXT = 0x08,
@@ -1108,11 +1110,23 @@ static void packScreen(int rows = TEXT_ROWS) { // the first rows only: the rest 
 // input
 
 #define REPEAT_DELAY 15 // frames the stick is held before it repeats
-#define REPEAT_RATE 4   // then frames between repeats
+#define REPEAT_RATE 4   // then frames between repeats: a whole scroll cycle (SCROLL_FRAME)
+
+// 40 columns: rows alternate templates (see switchLine40)
+#ifndef ALTERNATE40
+#define ALTERNATE40 (TEXT_WIDE && !BALL_FILL40)
+#endif
+
+#if TEXT_WIDE
+#define SCROLL_FRAME (ALTERNATE40 ? 1 : 0) // the first body row on template 0
+#else
+#define SCROLL_FRAME 0 // rows start with pattern A
+#endif
 
 void textUpdate() {
 
     static int held = 0;
+    static int pending = 0; // a step waiting for the start of a frame pair
 
     int maxScroll = lineCount - TEXT_BODY_ROWS;
     if (maxScroll < 0)
@@ -1133,13 +1147,23 @@ void textUpdate() {
     else {
         bool move = held == 0 || (held >= REPEAT_DELAY && (held - REPEAT_DELAY) % REPEAT_RATE == 0);
         held++;
-        if (move) {
-            scroll += step;
-            if (scroll < 0)
-                scroll = 0;
-            if (scroll > maxScroll)
-                scroll = maxScroll;
-        }
+        if (move)
+            pending += step;
+    }
+
+    // The text scrolls only on every 4th frame, one whose first body row
+    // draws with template 0 (40 columns: row r uses parity ^ (r & 1), so
+    // that is an odd frame) or pattern A first (32 and 36 columns: an even
+    // frame). Each frame lights half the pixels and its partner the other
+    // half, so every position is shown for whole frame pairs, always starting
+    // on the same phase. Held, it moves every REPEAT_RATE (4) frames, in step.
+    if (pending && (textFrame & 3) == SCROLL_FRAME) {
+        scroll += pending;
+        pending = 0;
+        if (scroll < 0)
+            scroll = 0;
+        if (scroll > maxScroll)
+            scroll = maxScroll;
     }
 
     // the marquee steps before an even frame, so each position is shown for
@@ -1175,13 +1199,28 @@ void textUpdate() {
         packScreen(1);
 }
 
+// A PAL console's frame is 312 lines, 50 more than the 262 the overblank and
+// the picture make: 25 blank lines above the picture and 25 below. PAL60
+// keeps the 262-line frame with PAL colours.
+#define PAL_PAD 25
+static void palPad() {
+    if (activeSystem != SYSTEM_PAL)
+        return;
+    for (int i = 0; i < PAL_PAD; i++) {
+        vcsJmp3(); // as blankFrame: keeps the 6507's address in range
+        vcsSta3(WSYNC);
+    }
+}
+
 // The first frame after textSet: blank, with VBLANK on, the packing left to
 // textUpdate in the next overblank. Laying out a whole text and packing a
 // screen in one overblank can run past Gopher2600's limit on an ARM run
 // (about 1.4 million cycles), which stops the emulation.
 static void blankFrame() {
     vcsEndOverblank();
+    palPad();
     vcsWrite5(VBLANK, 2);
+    palPad();
     for (int i = 0; i < 4 + SCREEN_Y; i++) {
         vcsJmp3();
         vcsSta3(WSYNC);
@@ -1250,6 +1289,66 @@ static void ballLine40(int row, int parity) {
         vcsNop2n(2); // 76
 }
 
+// Rows alternate templates, so the columns a frame leaves dark change from
+// row to row and the 30 Hz flicker breaks up into a checkerboard instead of
+// vertical bands. The template follows the line of text, not the screen row:
+// body row r draws with parity ^ (r & 1) ^ (scroll & 1). Scrolling a line
+// moves each line of text up a row, which would otherwise keep the same
+// template on the frame after the scroll as the frame before: the same half
+// of every letter twice, the other half missing for a frame. With the
+// scroll's bit in, each line of text alternates halves on consecutive frames
+// whatever the scroll. The header (row 0) does not scroll: parity alone.
+// (Not with the ball fill, whose ball lines stand where the switch lines do.)
+static_assert(!(ALTERNATE40 && BALL_FILL40), "alternating rows replaces the ball lines");
+
+#ifndef SWITCH_HMP0_40
+#define SWITCH_HMP0_40 0xD0 // the late HMOVE's P0 motion: 2 pixels left (measured)
+#endif
+
+// the template row r draws with
+static inline int rowTemplate40(int r, int parity) {
+    if (!ALTERNATE40 || r == 0)
+        return parity;
+    return parity ^ (r & 1) ^ (scrollShown & 1);
+}
+
+// A switch line: blank, in place of a row's hand-over line, it parks the
+// players where template `to` starts them (startPos40) for the next row. A
+// strobe completing at cycle c parks a player at 3c - 63: template 0's P0
+// (144) and P1 (105) and template 1's P1 (153) are strobe positions; its P0
+// (73) is strobed to 75 and moved 2 left by a late HMOVE, which leaves P1
+// (HMP1 $80) where it is. Into template 0 the line ends with that template's
+// tail store, GRP0 for the next line's copy at pixel 0, from the hand-over
+// bytes of the row before (row - 1), packed with the next row's first line.
+static void switchLine40(int row, int to) {
+    static_assert(TEMPLATES40 == 2, "switch lines are written for frame40's two templates");
+    vcsWrite3(GRP0, 0);  // 3
+    vcsWrite3(GRP1, 0);  // 6
+    vcsWrite3(ENABL, 0); // 9
+    if (to == 0) {
+        vcsJmp3();                                     // 12
+        vcsJmp3();                                     // 15
+        vcsNop2n(19);                                  // 53
+        vcsSta3(RESPONE);                              // 56: P1 at 105
+        vcsNop2n(5);                                   // 66
+        vcsSta3(RESP0);                                // 69: P0 at 144
+        vcsNop2();                                     // 71
+        vcsWrite3(GRP0, rows40[0][row - 1][FONT_HEIGHT][0]); // 74: the next line's pixel 0
+        vcsNop2();                                     // 76
+    } else {
+        vcsWrite3(HMP0, SWITCH_HMP0_40); // 12
+        vcsWrite3(HMP1, 0x80);           // 15: P1 stays
+        vcsJmp3();                       // 18
+        vcsJmp3();                       // 21
+        vcsNop2n(11);                    // 43
+        vcsSta3(RESP0);                  // 46: P0 at 75
+        vcsNop2n(10);                    // 66
+        vcsSta3(HMOVE);                  // 69: P0 2 left, to 73
+        vcsSta3(RESPONE);                // 72: P1 at 153
+        vcsNop2n(2);                     // 76
+    }
+}
+
 static void clearLine40() {
     vcsWrite3(GRP0, 0);  // 3
     vcsWrite3(GRP1, 0);  // 6
@@ -1279,6 +1378,7 @@ void textKernel(bool marquee) {
     textFrame++;
 
     vcsEndOverblank();
+    palPad();
     vcsSta3(WSYNC);
     vcsSta3(WSYNC);
     vcsSta3(WSYNC);
@@ -1406,21 +1506,27 @@ void textKernel(bool marquee) {
         clearLine40();
     if (BALL_FILL40)
         ballLine40(1, parity);
+    else if (ALTERNATE40)
+        switchLine40(1, rowTemplate40(1, parity));
     else
         handOverLine40(0, parity);
 
     for (int r = 1; r < TEXT_ROWS; r++) {
-        drawRow40(r, parity);
+        int t = rowTemplate40(r, parity);
+        drawRow40(r, t);
         if (r + 1 < TEXT_ROWS && BALL_FILL40)
             ballLine40(r + 1, parity);
+        else if (r + 1 < TEXT_ROWS && ALTERNATE40)
+            switchLine40(r + 1, rowTemplate40(r + 1, parity));
         else
-            handOverLine40(r, parity);
+            handOverLine40(r, t);
     }
 
     for (int i = 0; i < PAD_BOTTOM; i++)
         clearLine40();
 
     vcsWrite5(VBLANK, 2);
+    palPad();
 
     swcha_prev = swcha;
     inpt4_prev = inpt4;
@@ -1708,6 +1814,7 @@ void textKernel(bool marquee) {
     bool even = (textFrame++ & 1) == 0;
 
     vcsEndOverblank();
+    palPad();
     vcsSta3(WSYNC);
     vcsSta3(WSYNC);
     vcsSta3(WSYNC);
@@ -1814,6 +1921,7 @@ void textKernel(bool marquee) {
         vcsSta3(WSYNC);
 
     vcsWrite5(VBLANK, 2);
+    palPad();
 
     swcha_prev = swcha;
     inpt4_prev = inpt4;
@@ -1936,6 +2044,7 @@ void textKernel(bool marquee) {
     bool even = (textFrame++ & 1) == 0;
 
     vcsEndOverblank();
+    palPad();
     vcsSta3(WSYNC);
     vcsSta3(WSYNC);
     vcsSta3(WSYNC);
@@ -2006,6 +2115,7 @@ void textKernel(bool marquee) {
         vcsSta3(WSYNC);
 
     vcsWrite5(VBLANK, 2);
+    palPad();
 
     swcha_prev = swcha;
     inpt4_prev = inpt4;

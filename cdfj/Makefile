@@ -75,8 +75,8 @@ GOPHER 		= ~/Documents/software/Atari\ 2600/Gopher2600/gopher2600_darwin_arm64
 EMULATOR ?= gopher
 
 # NTSC|PAL|PAL60|SECAM, or AUTO
-# NTSC and PAL also set the ROM's frame (60 or 50 Hz) rather than timing it
-# at startup; AUTO detects it
+# NTSC, PAL and PAL60 also set the ROM's frame (60, 50 or 60 Hz, PAL60 with
+# the PAL colours) rather than timing it at startup; AUTO detects it
 TV_TYPE = NTSC
 
 # Default Stella console/video options
@@ -148,8 +148,9 @@ OPTIMIZATION = -O2		# the text packing needs it to fit the VBlank calls
 CFLAGS = -mcpu=arm7tdmi -march=armv4t -mthumb
 CFLAGS += -Wall -ffunction-sections
 CFLAGS += $(OPTIMIZATION) $(INCLUDES)
-# the text layout: proportional, or fixed (32 columns)
-LAYOUT ?= proportional
+# the text layout: fixed (32 columns, the default: every glyph pixel is
+# drawn), or proportional (glyphs dodge the 3 undrawn columns, see README)
+LAYOUT ?= fixed
 ifeq ($(LAYOUT),fixed)
 CFLAGS += -DTEXT_FIXED=1
 endif
@@ -158,6 +159,11 @@ CFLAGS += -DFORCE_TV_TYPE=_TV_TYPE_60HZ
 endif
 ifeq ($(TV_TYPE),PAL)
 CFLAGS += -DFORCE_TV_TYPE=_TV_TYPE_50HZ
+endif
+# PAL60: the 60 Hz frame with the PAL colours (TEXT_PAL60 in bank_1.asm)
+ifeq ($(TV_TYPE),PAL60)
+CFLAGS += -DFORCE_TV_TYPE=_TV_TYPE_60HZ
+DASM_FLAGS += -DTEXT_PAL60=1
 endif
 CFLAGS += -Wl,--build-id=none
 CFLAGS += -Wno-unused-function
@@ -195,7 +201,7 @@ ROM_TARGET := $(shell date +"$(SOURCE)_%Y%m%d@%H_%M_%S")
 
 .PHONY: default all prep bootstrap_defines arm final rom testrom_atari testrom_list \
         cstart wavtool tools clean clean-tools clean-all rebuild rebuild-tools distclean check-tools \
-        run stella gopher
+        run stella gopher variants
 
 # Legacy compatibility alias
 testrom: rom
@@ -205,6 +211,19 @@ testrom: rom
 default: rom
 all: tools
 	$(MAKE) rom
+
+# Every layout and TV type, each a clean build, into roms/:
+#   roms/text32_{fixed,proportional}_{ntsc,pal,pal60}.bin
+VARIANT_LAYOUTS = fixed proportional
+VARIANT_TVS = NTSC PAL PAL60
+variants:
+	@mkdir -p roms
+	@for l in $(VARIANT_LAYOUTS); do for t in $(VARIANT_TVS); do \
+		$(MAKE) clean >/dev/null && \
+		$(MAKE) rom LAYOUT=$$l TV_TYPE=$$t >/dev/null || exit 1; \
+		f=roms/text32_$${l}_`echo $$t | tr A-Z a-z`.bin; \
+		cp $(OUTPUT)/$(SOURCE).bin $$f && echo "built $$f"; \
+	done; done
 
 rom: check-tools
 	$(MAKE) prep
@@ -235,7 +254,7 @@ bootstrap_defines:
 	@echo "== Stage 2: bootstrap_defines =="
 	@echo "// Auto-generated from DASM output and symbols" > $(BASE)/$(DASM_TO_C)
 
-	$(DASM) $(SOURCE).asm -f3 -v3 $(INCLUDES) \
+	$(DASM) $(SOURCE).asm $(DASM_FLAGS) -f3 -v3 $(INCLUDES) \
 		-s$(OUTPUT)/$(SOURCE).sym \
 		-l$(OUTPUT)/$(SOURCE).lst \
 		-o$(OUTPUT)/$(SOURCE).bin \
@@ -286,7 +305,7 @@ $(CUSTOMBIN): $(CUSTOMELF)
 # Rebuild the final 6502 ROM now that testarm.bin is real.
 final:
 	@echo "== Stage 4: final =="
-	$(DASM) $(SOURCE).asm -f3 -v3 $(INCLUDES) \
+	$(DASM) $(SOURCE).asm $(DASM_FLAGS) -f3 -v3 $(INCLUDES) \
 		-o$(OUTPUT)/$(SOURCE).bin \
 		-l$(OUTPUT)/$(SOURCE).lst \
 		-s$(OUTPUT)/$(SOURCE).sym \
@@ -298,10 +317,10 @@ final:
 
 # Legacy/manual aliases, if you still want them.
 testrom_atari:
-	$(DASM) $(SOURCE).asm -f3 -v3 $(INCLUDES) -o$(OUTPUT)/$(SOURCE).bin
+	$(DASM) $(SOURCE).asm $(DASM_FLAGS) -f3 -v3 $(INCLUDES) -o$(OUTPUT)/$(SOURCE).bin
 
 testrom_list:
-	$(DASM) $(SOURCE).asm -f3 -v3 $(INCLUDES) \
+	$(DASM) $(SOURCE).asm $(DASM_FLAGS) -f3 -v3 $(INCLUDES) \
 		-o$(OUTPUT)/$(SOURCE).bin \
 		-l$(OUTPUT)/$(SOURCE).lst \
 		-s$(OUTPUT)/$(SOURCE).sym
