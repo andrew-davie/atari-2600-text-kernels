@@ -5,13 +5,16 @@ through vcsLib (PlusCart, UnoCart, Duo). They show a scrolling text in the
 PlusCart menu's font, 13 rows down plus a header row, drawn with the two
 player sprites (and, with 32 or 36 columns, the missiles). Three kernels, chosen at build time:
 
-- **32 columns** (the default): the PlusCart menu kernel, 128 pixels across,
-  with missile 0 drawing the three pixel columns the original cannot.
-  Text can be **fixed-width or proportional**, switchable paragraph by
-  paragraph.
+- **32 columns** (the default, with proportional text): the PlusCart menu
+  kernel, 128 pixels across, with missile 0 drawing the three pixel columns
+  the original cannot. Text can be **fixed-width or proportional**, switchable
+  paragraph by paragraph. Every pixel is drawn, so proportional text needs no
+  dodging and its spacing is even: the recommended choice for proportional text.
 - **36 columns**: Omegamatrix's 36-character kernel (February
   2021), 144 pixels across, with the ball lighting a pixel per row the
-  sprites cannot. Text can be **fixed-width or proportional**.
+  sprites cannot. Text can be **fixed-width or proportional**, but
+  proportional on 36 columns is **deprecated**: it works, with uneven gaps
+  from dodging (below). For proportional text use 32 columns.
 - **40 columns**: generated scanline templates covering all 160 pixels.
   Text is **fixed-width only**.
 
@@ -23,7 +26,7 @@ player sprites (and, with 32 or 36 columns, the missiles). Three kernels, chosen
 
 ![Franklin's letter, fixed-width, 32-column kernel](doc/screenshot-32-fixed.png)
 
-36 columns, proportional:
+36 columns, proportional (deprecated: note the uneven word gaps):
 
 ![Ten modern quotations, proportional, 36-column kernel](doc/screenshot-36-proportional.png)
 
@@ -65,7 +68,7 @@ or pass it to make: `make -B TEXT_COLUMNS=36`. Any other value is a compile erro
 | kernel | PlusCart menu kernel + missile 0 | Omegamatrix's 36-character kernel | generated templates (`text40.inc`) |
 | pixels | 128 (screen 16-143) | 144 (screen 8-151) | 160 |
 | fixed-width | yes | yes | yes |
-| proportional | yes, if `TEXT_LAYOUT_PROPORTIONAL` is 1 | yes, if `TEXT_LAYOUT_PROPORTIONAL` is 1 (some extra spacing, below) | no (always fixed-width) |
+| proportional | yes, if `TEXT_LAYOUT_PROPORTIONAL` is 1 | deprecated: works if `TEXT_LAYOUT_PROPORTIONAL` is 1, with uneven gaps from dodging (below) | no (always fixed-width) |
 
 The 36-column kernel is Omegamatrix's
 [36 Character Kernel (redux)](https://forums.atariage.com/topic/317204-36-character-kernel-redux/),
@@ -123,6 +126,73 @@ Which one is used:
 
       TEXT_MARK_FIXED "A table\n" TEXT_MARK_PROPORTIONAL "Back to prose\n"
 
+The header row follows the `mode` given to `textSet` (markers in the body do
+not change it).
+
+### Undrawn pixels, and which modes lose ink to them
+
+Two of the kernels have pixel columns they cannot light (details in the kernel
+sections below):
+
+| | undrawn columns | fixed-width | proportional |
+|---|---|---|---|
+| 32 columns | none (missile 0 covers the PlusCart menu's three) | nothing lost | nothing lost |
+| 36 columns | layout pixels 0, 16, 32, 48, 112 and 128 | nothing lost: they fall on the blank gap columns | glyphs are moved off them (dodging, below) |
+| 40 columns | 7 of the 160 | nothing lost: they fall on the blank gap columns | not available |
+
+A fixed-width cell is 4 pixels, a blank gap column then 3 glyph columns, and every
+undrawn pixel of the 36- and 40-column kernels sits where a cell's gap column is.
+So fixed-width text never needs to avoid them.
+
+**Dodging** (36 columns, proportional only). Proportional glyphs can land anywhere,
+so as a line is laid out, a glyph whose ink would fall on an undrawn pixel moves right
+until it clears. The move is then spread over the gaps before it: over the word spaces
+where there are any, otherwise a pixel here and there between letters
+(`dodgeDark36` and `spread36` in `text.cpp`). The ball lights one of pixels 16, 32
+and 48 in each row: the first of them the row's text needs, which is then not dodged.
+What dodging costs is spacing, not ink: some word spaces
+and letter gaps in proportional text are a pixel or two wider than others, and a
+glyph that has to move at the very start of a line, with no gap before it to take up
+the move, leaves a small gap after the glyph before it. The 32-column kernel has no
+undrawn pixels, so it never dodges.
+
+**36-column proportional is deprecated.** It is functional (no ink is lost in the
+body text), but the gaps dodging leaves are visible: words a pixel or two further
+apart here and there, and small breaks inside words at the start of a line. The
+marquee header also shows its thin gaps (below). Use 32 columns for proportional
+text, or 36 columns fixed-width. It stays in the build for now; new work should not
+rely on it.
+
+### The marquee
+
+A header wider than the line can scroll: call `textKernel(true)` (the demo does).
+It scrolls left and wraps round, with a 16-pixel gap between its end and its start.
+A header that fits stays still, even with the marquee on, and is laid out as any
+line (a tab right-aligns what follows it). In the marquee a tab is just a space.
+A header can be up to 160 characters; one longer than a line's 80 that is shown
+without the marquee is cut short.
+
+| header | step | ink lost |
+|---|---|---|
+| fixed-width | 4 pixels every 8 frames | none |
+| proportional, 32 columns | 1 pixel every 2 frames | none |
+| proportional, 36 columns | 1 pixel every 2 frames | wherever a glyph crosses an undrawn pixel |
+
+- **Fixed-width** moves a whole cell at a time, and the loop's length is a whole
+  number of cells, so the gap columns stay on the undrawn pixels at every position.
+- **Proportional** moves a pixel at a time, which is smooth on 32 columns, where every
+  pixel is drawn.
+- **Proportional on 36 columns** is not dodged. As the text slides across the
+  six undrawn columns, the ink that crosses them is lost, which shows as thin vertical
+  gaps through the header that stay put while the text moves past. Dodging at each
+  step was tried: wide glyphs (`w`, `m`, `Q`, `T`) have to jump 3 to 5 pixels to
+  clear a column, pushing the glyphs after them, so word spaces opened and closed
+  as the text moved. That looked worse than the gaps, so it was dropped.
+
+A marquee step repacks only the header row, which keeps each overblank's work small.
+Each position is shown for a whole frame pair, since each kernel draws half the pixels
+on alternate frames.
+
 ## The files
 
 | File | What it is |
@@ -166,6 +236,11 @@ program:
         textKernel();            // draws the frame, then restarts the overblank
         textUpdate();            // scrolling and repacking, during the overblank
     }
+
+The frame after `textSet` is blank: laying out a whole text and packing a screen in
+the same overblank can run past Gopher2600's limit on one ARM run (about 1.4 million
+cycles at 70 MHz), which drops it into the debugger. So `textKernel` shows a blank
+frame and `textUpdate` packs the screen in the next overblank.
 
 The kernel defines `swcha`, `inpt4`, `swchb` (and their `_prev`s) and
 `activeSystem` (see `textkernel.h`). A program reads them, and must not
@@ -231,7 +306,8 @@ hardwired to fixed-width: `TEXT_LAYOUT_PROPORTIONAL`, the `mode` passed to
 `textSet` and the markers are all ignored. An experiment to light the gaps
 with the ball (`BALL_FILL40` in `text.cpp`, and the missile/ball searches in
 `tools/fill40.py` and `searchfill40.py`) can cover all but pixel 152, so it
-is not built.
+is not built. Dodging the undrawn pixels, as on 36 columns, was also tried:
+it works, with somewhat uneven spacing, but is not enabled.
 
 The 40-column kernel depends on three things:
 

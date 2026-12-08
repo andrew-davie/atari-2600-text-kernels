@@ -83,13 +83,30 @@ static char textBuf[TEXT_BUF_SIZE];
 static uint16_t lineStart[TEXT_MAX_LINES];
 static uint8_t lineFixed[TEXT_MAX_LINES]; // 1: fixed-width, 0: proportional
 #define lines(i) (textBuf + lineStart[i])
-static char headerLine[TEXT_LINE_MAX + 1];
+#define HEADER_MAX 160 // a marquee header may be longer than a line
+static char headerLine[HEADER_MAX + 1];
 static bool headerFixed;
 static int lineCount = 0;
 static int scroll = 0;       // first body line on screen
 static int scrollShown = -1; // scroll the rows were packed for
 
 static int textFrame = 0;
+
+// The marquee: a header wider than the line scrolls left a pixel every two
+// frames (a frame pair draws every pixel once), or a fixed-width header 4
+// pixels every 8 frames, wrapping round with
+// MARQUEE_GAP pixels between its end and its start again.
+#define MARQUEE_GAP 16
+static bool marqueeOn = false;  // textKernel's flag
+static int headerWidth = 0;     // the header's width laid out in one run (see marqueeBits)
+static int marqueeShift = 0;    // pixels scrolled
+static bool marqueeLayout = false; // laying out the marquee: no stepping round dark pixels
+#define MARQUEE_RUNNING (marqueeOn && headerWidth > TEXT_PIXELS)
+
+// a row's glyph lines as bitmaps (see rowBits)
+#define ROW_BYTES 20
+typedef uint8_t RowBits[FONT_HEIGHT + 1][ROW_BYTES];
+static int marqueeBits(const char *text, bool fixed, RowBits bits, int shift, int period);
 
 // ---------------------------------------------------------------------------
 // metrics
@@ -118,48 +135,67 @@ static inline const Glyph *glyphArt(char c, bool fixed) {
     return fixed ? &fontFixed[c - FONT_FIRST] : &font[c - FONT_FIRST];
 }
 
-#if TEXT_COLUMNS == 36
-// The 36-column kernel cannot draw these layout pixels (see pairMask36): a
-// proportional glyph whose ink would land on one moves right until none does,
-// and layoutLine then spreads the move over the gaps before it (spread36).
-// tuck: the glyph is drawn a pixel left of x (a comma, see rowBits).
+// Proportional glyphs step off the pixels the kernel cannot draw (dodging):
+// the 36-column kernel's. (40 columns is fixed-width only: its cells' gap
+// columns cover its undrawn pixels.)
+#define DODGE_DARK (TEXT_COLUMNS == 36)
+
+#if DODGE_DARK
+// The 36-column kernel cannot draw some layout pixels (see pairMask36): a proportional glyph whose ink would land on one moves right until
+// none does, and layoutLine then spreads the move over the gaps before it
+// (spread36). tuck: the glyph is drawn a pixel left of x (a comma, see rowBits).
 static int lastDodge36; // how far layoutFrom's last glyph moved
 
-// The ball lights one of 16, 32 and 48 per row (see the kernel): the first
-// glyph of a line whose ink lands on one claims it, and only the others are
-// dodged. Reset at the start of each line; the rule depends only on what is
-// before a glyph, so laying out a line's start gives the same as the whole.
+// 36 columns: the ball lights one of 16, 32 and 48 per row (see the kernel):
+// the first glyph of a line whose ink lands on one claims it, and only the
+// others are dodged. Reset at the start of each line; the rule depends only on
+// what is before a glyph, so laying out a line's start gives the same as the
+// whole.
 static int ball36 = -1;
 #define BALL_FROM36 16
 #define BALL_TO36 48
 
 static bool darkHit36(int x, const Glyph *g, int tuck, bool claim = false) {
-    static const uint8_t dark[] = {0, 16, 32, 48, 112, 128};
-    // each glyph's columns with ink, worked out once (layout runs in the overblank)
+    // the dark pixels as a bitmap, 8 blank pixels first so a glyph may start
+    // left of the line, and each glyph's columns with ink, worked out once:
+    // layout runs in the overblank, and Gopher2600 stops an ARM run that goes
+    // past its cycle limit, which laying out a whole text at start-up nears
+    static uint8_t darkBits[1 + ROW_BYTES + 2];
     static uint8_t inks[FONT_LAST - FONT_FIRST + 1];
-    static bool inksMade = false;
-    if (!inksMade) {
+    static bool made = false;
+    if (!made) {
+        static const uint8_t dark[] = {0, 16, 32, 48, 112, 128};
+        for (unsigned i = 0; i < sizeof dark; i++)
+            darkBits[1 + (dark[i] >> 3)] |= 0x80 >> (dark[i] & 7);
         for (int c = 0; c <= FONT_LAST - FONT_FIRST; c++) {
             unsigned v = 0;
             for (int line = 0; line < FONT_HEIGHT; line++)
                 v |= font[c].rows[line];
             inks[c] = (uint8_t)v;
         }
-        inksMade = true;
+        made = true;
     }
-    unsigned ink = inks[g - font];
-    int left = x - tuck;
-    for (unsigned i = 0; i < sizeof dark; i++) {
-        int k = dark[i] - left;
-        if (k >= 0 && k < 8 && (ink & (0x80 >> k)) && dark[i] != ball36) {
-            if (claim && ball36 < 0 && dark[i] >= BALL_FROM36 && dark[i] <= BALL_TO36) {
-                ball36 = dark[i]; // glyphs are under 16 wide: no other dark pixel
-                return false;
-            }
-            return true;
-        }
+    int left = x - tuck + 8;
+    if (left < 0 || left >= 8 * (ROW_BYTES + 1))
+        return false;
+    unsigned w = (darkBits[left >> 3] << 8 | darkBits[(left >> 3) + 1]) << (left & 7);
+    unsigned hit = (w >> 8) & 0xFF & inks[g - font];
+    if (!hit)
+        return false;
+    // the first dark pixel it hits, which may be the ball
+    int k = 0;
+    while (!(hit & (0x80 >> k)))
+        k++;
+    int d = x - tuck + k;
+    if (d == ball36) {
+        hit &= ~(0x80u >> k);
+        return hit != 0;
     }
-    return false;
+    if (claim && ball36 < 0 && d >= BALL_FROM36 && d <= BALL_TO36 && !(hit & ~(0x80u >> k))) {
+        ball36 = d;
+        return false;
+    }
+    return true;
 }
 
 static int dodgeDark36(int x, const Glyph *g, int tuck) {
@@ -191,8 +227,9 @@ static int layoutFrom(int pen, const char *s, int n, uint8_t *x, int *end, bool 
         } else {
             const Glyph *g = glyph(s[i]);
             px = pen;
-#if TEXT_COLUMNS == 36
-            px = dodgeDark36(px, g, s[i] == ',' && px > 0);
+#if DODGE_DARK
+            if (!marqueeLayout) // the marquee moves: its dark pixels are anywhere
+                px = dodgeDark36(px, g, s[i] == ',' && px > 0);
 #endif
             e = px + g->width;
             pen = e + ((g->flags & FONT_NOSPACE) ? 0 : FONT_GAP);
@@ -213,7 +250,7 @@ static int layoutFrom(int pen, const char *s, int n, uint8_t *x, int *end, bool 
 // the rest ends at the right margin. Returns the line's length.
 static uint8_t penX[TEXT_LINE_MAX + 1];
 
-#if TEXT_COLUMNS == 36
+#if DODGE_DARK
 // how far each character of the line moved off a dark pixel
 static uint8_t dodged36[TEXT_LINE_MAX + 1];
 
@@ -258,13 +295,13 @@ static void spread36(const char *text, int c, int k) {
 static int layoutLine(const char *text, bool fixed) {
     int n = 0, pen = 0;
     NEW_LINE36();
-    for (; text[n]; n++) {
-#if TEXT_COLUMNS == 36
+    for (; text[n] && n < TEXT_LINE_MAX; n++) { // a long header, not a marquee, is cut short
+#if DODGE_DARK
         dodged36[n] = 0;
 #endif
         if (text[n] == '\t') {
             int end;
-#if TEXT_COLUMNS == 36
+#if DODGE_DARK
             int ball = ball36; // trial layouts must not claim the ball
 #endif
             layoutFrom(pen, text + n + 1, -1, 0, &end, fixed);
@@ -274,25 +311,25 @@ static int layoutLine(const char *text, bool fixed) {
             // laid out from elsewhere, glyphs may step round the 36-column
             // kernel's dark pixels differently (dodgeDark36): back off to fit
             for (; start > pen; start--) {
-#if TEXT_COLUMNS == 36
+#if DODGE_DARK
                 ball36 = ball;
 #endif
                 layoutFrom(start, text + n + 1, -1, 0, &end, fixed);
                 if (end <= TEXT_PIXELS)
                     break;
             }
-#if TEXT_COLUMNS == 36
+#if DODGE_DARK
             ball36 = ball;
 #endif
             penX[n] = (uint8_t)pen;
             pen = start;
             continue;
         }
-#if TEXT_COLUMNS == 36
+#if DODGE_DARK
         lastDodge36 = 0;
 #endif
         pen = layoutFrom(pen, text + n, 1, penX + n, 0, fixed);
-#if TEXT_COLUMNS == 36
+#if DODGE_DARK
         if (!fixed && lastDodge36) {
             dodged36[n] = (uint8_t)lastDodge36;
             spread36(text, n, lastDodge36);
@@ -324,13 +361,15 @@ static void storeLine(const char *line, int used, bool fixed) {
 void textSet(const char *header, const char *body, int mode) {
 
     int len = 0;
-    while (header[len] && len < TEXT_LINE_MAX) {
+    while (header[len] && len < HEADER_MAX) {
         headerLine[len] = header[len];
         len++;
     }
     headerLine[len] = 0;
     bool fixed = mode == TEXT_FIXED || !TEXT_PROPORTIONAL_OK;
     headerFixed = fixed;
+    headerWidth = marqueeBits(headerLine, fixed, 0, 0, 0);
+    marqueeShift = 0;
 
     // word wrap: fill each line with as many whole words as fit its pixels,
     // breaking a word only if it is longer than a line
@@ -512,10 +551,11 @@ static auto &phases40 = packed40.phases;
 // Packing runs in the overblank and must finish inside it, or the 6507 leaves
 // the overblank before the ARM is back and the two deadlock: a whole screen
 // takes about 14 layouts this way, against 180 laying out every glyph line.
-#define ROW_BYTES 20
-typedef uint8_t RowBits[FONT_HEIGHT + 1][ROW_BYTES];
-
 static void rowBits(const char *text, bool fixed, RowBits bits) {
+    if (text == headerLine && MARQUEE_RUNNING) {
+        marqueeBits(text, fixed, bits, marqueeShift, headerWidth + MARQUEE_GAP);
+        return;
+    }
     for (int line = 0; line <= FONT_HEIGHT; line++)
         for (int i = 0; i < ROW_BYTES; i++)
             bits[line][i] = 0;
@@ -540,6 +580,65 @@ static void rowBits(const char *text, bool fixed, RowBits bits) {
                 bits[line][byte + 1] |= (v << (8 - bit)) & 0xFF;
         }
     }
+}
+
+// a glyph's 8 columns at bitmap pixel x (which may be negative), only the
+// pixels from lo up to hi
+static void plotClipped(RowBits bits, const Glyph *g, int x, int lo, int hi) {
+    if (x + 8 <= lo || x >= hi)
+        return;
+    unsigned m = 0xFF;
+    if (x < lo)
+        m &= 0xFF >> (lo - x);
+    if (x + 8 > hi)
+        m &= (0xFF << (x + 8 - hi)) & 0xFF;
+    int byte = x >> 3, bit = x & 7;
+    bool spill = bit && byte + 1 < ROW_BYTES;
+    for (int line = 0; line < FONT_HEIGHT; line++) {
+        unsigned v = g->rows[line] & m;
+        if (!v)
+            continue;
+        if (x < 0)
+            bits[line][0] |= (uint8_t)(v << -x);
+        else {
+            bits[line][byte] |= v >> bit;
+            if (spill)
+                bits[line][byte + 1] |= (v << (8 - bit)) & 0xFF;
+        }
+    }
+}
+
+// The header as a marquee: laid out in one run from pixel 0 (a tab is just
+// a space), drawn shift pixels to the left and again a period further right,
+// so its start follows its end round. With no bitmap, just measured: the
+// right edge of the last glyph is returned. Pens go past 255 here, so the
+// x of each glyph comes from its right edge, not penX.
+static int marqueeBits(const char *text, bool fixed, RowBits bits, int shift, int period) {
+    if (bits)
+        for (int line = 0; line <= FONT_HEIGHT; line++)
+            for (int i = 0; i < ROW_BYTES; i++)
+                bits[line][i] = 0;
+    marqueeLayout = true;
+    NEW_LINE36();
+    int pen = 0, end = 0;
+    for (int c = 0; text[c]; c++) {
+        const char *s = text[c] == '\t' ? " " : text + c;
+        int e;
+        pen = layoutFrom(pen, s, 1, 0, &e, fixed);
+        if (*s == ' ')
+            continue;
+        end = e;
+        if (!bits)
+            continue;
+        const Glyph *g = glyphArt(*s, fixed);
+        int px = e - (fixed ? FIXED_WIDTH : glyph(*s)->width);
+        if (!fixed && *s == ',' && px > 0)
+            px--; // as rowBits
+        for (int copy = px - shift; copy < TEXT_PIXELS; copy += period)
+            plotClipped(bits, g, TEXT_ORIGIN + copy, TEXT_ORIGIN, TEXT_ORIGIN + TEXT_PIXELS);
+    }
+    marqueeLayout = false;
+    return end;
 }
 
 static inline uint8_t window(const uint8_t *bits, int x) {
@@ -803,7 +902,7 @@ static void selectBalls(int t, int pair) {
     }
 }
 
-static void packScreen() {
+static void packScreen(int rows = TEXT_ROWS) { // the first rows only: the rest are as packed
 
     static bool masksMade = false;
     if (!masksMade) {
@@ -833,7 +932,7 @@ static void packScreen() {
             phasePre40[t][p] = ballByte(t, phaseBall40[t][p][0], cur[FONT_HEIGHT], cur[0]);
     }
 
-    for (int r = 0; r < TEXT_ROWS; r++) {
+    for (int r = 0; r < rows; r++) {
         if (r + 1 < TEXT_ROWS) {
             text = rowText(r + 1, &fixed);
             rowBits(text, fixed, next);
@@ -894,9 +993,9 @@ static inline uint8_t byte36(const uint8_t *bits, int x) {
     return x < 0 ? window(bits, 0) >> -x : window(bits, x);
 }
 
-static void packScreen() {
+static void packScreen(int rows = TEXT_ROWS) { // the first rows only: the rest are as packed
     static RowBits bits;
-    for (int r = 0; r < TEXT_ROWS; r++) {
+    for (int r = 0; r < rows; r++) {
         bool fixed;
         rowBits(rowText(r, &fixed), fixed, bits);
         rowBall36[r] = fixed ? -1 : (int8_t)ball36; // what laying out the row claimed
@@ -958,9 +1057,9 @@ static auto &rows32 = packed32.rows;
 
 static inline int pairShift(int pair) { return pair >= 11 && (pair & 1) ? 1 : 0; }
 
-static void packScreen() {
+static void packScreen(int rows = TEXT_ROWS) { // the first rows only: the rest are as packed
     static RowBits bits;
-    for (int r = 0; r < TEXT_ROWS; r++) {
+    for (int r = 0; r < rows; r++) {
         bool fixed;
         rowBits(rowText(r, &fixed), fixed, bits);
         for (int line = 0; line < FONT_HEIGHT; line++) {
@@ -1033,8 +1132,43 @@ void textUpdate() {
         }
     }
 
+    // the marquee steps before an even frame, so each position is shown for
+    // a whole frame pair (a fixed header steps 4 pixels every 8 frames);
+    // turned off, the header goes back to its start
+    bool repack = false;
+    if (MARQUEE_RUNNING) {
+        if (!(textFrame & (headerFixed ? 7 : 1))) {
+            marqueeShift = (marqueeShift + (headerFixed ? 4 : 1)) % (headerWidth + MARQUEE_GAP);
+            repack = true;
+        }
+    } else if (marqueeShift) {
+        marqueeShift = 0;
+        repack = true;
+    }
+
+    // a marquee step changes just the header: packing every row each step
+    // can run the ARM past the overblank (36-column proportional did)
     if (scroll != scrollShown)
         packScreen();
+    else if (repack)
+        packScreen(1);
+}
+
+// The first frame after textSet: blank, with VBLANK on, the packing left to
+// textUpdate in the next overblank. Laying out a whole text and packing a
+// screen in one overblank can run past Gopher2600's limit on an ARM run
+// (about 1.4 million cycles), which stops the emulation.
+static void blankFrame() {
+    vcsEndOverblank();
+    vcsWrite5(VBLANK, 2);
+    for (int i = 0; i < 4 + SCREEN_Y; i++) {
+        vcsJmp3();
+        vcsSta3(WSYNC);
+    }
+#ifdef TEXTKERNEL_FRAME_HOOK
+    TEXTKERNEL_FRAME_HOOK();
+#endif
+    vcsStartOverblank();
 }
 
 // ---------------------------------------------------------------------------
@@ -1103,10 +1237,14 @@ static void clearLine40() {
     vcsNop2n(32);        // 76
 }
 
-void textKernel() {
+void textKernel(bool marquee) {
 
-    if (scrollShown < 0)
-        packScreen();
+    marqueeOn = marquee;
+
+    if (scrollShown < 0) { // just set: packed in the next overblank
+        blankFrame();
+        return;
+    }
 
     bool ntsc = activeSystem == SYSTEM_NTSC;
     uint8_t backCol = ntsc ? NTSC_BACK : PAL_BACK;
@@ -1530,10 +1668,14 @@ static void position36(uint8_t res, uint8_t hm, int x) {
 #define PAD_BOTTOM36 (SCREEN_Y - 3 - PAD_TOP36 - 1 - TEXT_ROWS * ROW_LINES)
 static_assert(PAD_BOTTOM36 >= 0, "too many text rows for the screen");
 
-void textKernel() {
+void textKernel(bool marquee) {
 
-    if (scrollShown < 0)
-        packScreen();
+    marqueeOn = marquee;
+
+    if (scrollShown < 0) { // just set: packed in the next overblank
+        blankFrame();
+        return;
+    }
 
     bool ntsc = activeSystem == SYSTEM_NTSC;
     uint8_t backCol = ntsc ? NTSC_BACK : PAL_BACK;
@@ -1753,10 +1895,14 @@ static void drawRow(const uint8_t (*row)[ROW32], bool startWithA) {
     vcsSta3(WSYNC);
 }
 
-void textKernel() {
+void textKernel(bool marquee) {
 
-    if (scrollShown < 0)
-        packScreen();
+    marqueeOn = marquee;
+
+    if (scrollShown < 0) { // just set: packed in the next overblank
+        blankFrame();
+        return;
+    }
 
     bool ntsc = activeSystem == SYSTEM_NTSC;
     uint8_t backCol = ntsc ? NTSC_BACK : PAL_BACK;

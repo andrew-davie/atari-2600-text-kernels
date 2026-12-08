@@ -58,11 +58,21 @@
 #define SAMPLE_BODY arena
 #elif SAMPLE_TEXT == 10
 #include "quotes.h"
-#define SAMPLE_HEADER "Quotations\t1933-2005"
+#define SAMPLE_HEADER "Ten Quotations from the Twentieth Century and After, 1933-2005 ***"
 #define SAMPLE_BODY quotes
 #else
 #error "SAMPLE_TEXT must be 1 to 10"
 #endif
+
+// the header names the kernel it was built with, then the text's title
+#define STR_(x) #x
+#define STR(x) STR_(x)
+#if TEXT_PROPORTIONAL_OK
+#define KERNEL_NAME STR(TEXT_COLUMNS) " column proportional"
+#else
+#define KERNEL_NAME STR(TEXT_COLUMNS) " column fixed"
+#endif
+#define DEMO_HEADER KERNEL_NAME " -- " SAMPLE_HEADER
 
 extern "C" int elf_main(uint32_t *args) {
 
@@ -85,10 +95,10 @@ extern "C" int elf_main(uint32_t *args) {
     activeSystem = (systemType == ST_NTSC_2600 || systemType == ST_NTSC_7800) ? SYSTEM_NTSC : SYSTEM_PAL;
 
     // the header row: the title at the left, the author at the right
-    textSet(SAMPLE_HEADER, SAMPLE_BODY, TEXT_PROPORTIONAL);
+    textSet(DEMO_HEADER, SAMPLE_BODY, TEXT_PROPORTIONAL);
 
     while (true) {
-        textKernel(); // the picture: ends by restarting the overblank loop
+        textKernel(true); // the picture, the header a marquee if too wide: ends by restarting the overblank loop
         textUpdate(); // during the overblank: scrolling, and repacking the rows if it moved
     }
 }

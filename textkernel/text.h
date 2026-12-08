@@ -8,11 +8,14 @@
 
 // Each can be set from the build instead (-DTEXT_COLUMNS=40, say).
 
-// The kernel: 32, 36 or 40 columns.
+// The kernel: 32, 36 or 40 columns (default 32, with proportional text).
 //   32: the PlusCart menu kernel, 128 pixels (screen 16-143); fixed-width or
 //       proportional text, as TEXT_LAYOUT_PROPORTIONAL says.
 //   36: Omegamatrix's 36-character kernel, 144 pixels (screen 8-151);
 //       fixed-width or proportional text, as TEXT_LAYOUT_PROPORTIONAL says.
+//       Proportional here is deprecated: it works, but dodging the kernel's
+//       undrawn pixels leaves uneven gaps (see the README). Prefer 32 columns
+//       for proportional text.
 //   40: the generated templates (text40.inc), all 160 pixels; fixed-width
 //       text only (hardwired: TEXT_LAYOUT_PROPORTIONAL is ignored).
 #ifndef TEXT_COLUMNS
@@ -91,7 +94,9 @@ void textSet(const char *header, const char *body, int mode);
 void textUpdate();
 
 // The kernel: draws the screen. Same frame shape as the 3D kernels - call it
-// in place of them.
-void textKernel();
+// in place of them. marquee: a header too wide for the line scrolls left a
+// pixel every two frames, wrapping round (laid out in one run, a tab as a
+// space); off, or if the header fits, it stands still.
+void textKernel(bool marquee = false);
 
 // EOF
