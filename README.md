@@ -176,7 +176,7 @@ without the marquee is cut short.
 |---|---|---|
 | fixed-width | 4 pixels every 8 frames | none |
 | proportional, 32 columns | 1 pixel every 2 frames | none |
-| proportional, 36 columns | 1 pixel every 2 frames | wherever a glyph crosses an undrawn pixel |
+| proportional, 36 columns | 4 pixels every 8 frames | wherever a glyph's ink lands on an undrawn pixel |
 
 - **Fixed-width** moves a whole cell at a time, and the loop's length is a whole
   number of cells, so the gap columns stay on the undrawn pixels at every position.
@@ -187,7 +187,11 @@ without the marquee is cut short.
   gaps through the header that stay put while the text moves past. Dodging at each
   step was tried: wide glyphs (`w`, `m`, `Q`, `T`) have to jump 3 to 5 pixels to
   clear a column, pushing the glyphs after them, so word spaces opened and closed
-  as the text moved. That looked worse than the gaps, so it was dropped.
+  as the text moved. That looked worse than the gaps, so it was dropped. Instead it
+  steps as fixed-width does, 4 pixels every 8 frames. The undrawn pixels are all
+  multiples of 4, so only ink columns on a multiple of 4 can ever be lost, and a
+  missing column holds still for the step and jumps with the text. The gaps are
+  still there, but hard to see.
 
 A marquee step repacks only the header row, which keeps each overblank's work small.
 Each position is shown for a whole frame pair, since each kernel draws half the pixels

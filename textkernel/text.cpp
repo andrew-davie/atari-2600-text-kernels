@@ -1133,12 +1133,13 @@ void textUpdate() {
     }
 
     // the marquee steps before an even frame, so each position is shown for
-    // a whole frame pair (a fixed header steps 4 pixels every 8 frames);
-    // turned off, the header goes back to its start
+    // a whole frame pair (a fixed header steps 4 pixels every 8 frames, as
+    // does any 36-column header: its proportional repack is slow); turned off, the header goes back to its start
     bool repack = false;
     if (MARQUEE_RUNNING) {
-        if (!(textFrame & (headerFixed ? 7 : 1))) {
-            marqueeShift = (marqueeShift + (headerFixed ? 4 : 1)) % (headerWidth + MARQUEE_GAP);
+        bool coarse = headerFixed || TEXT_COLUMNS == 36;
+        if (!(textFrame & (coarse ? 7 : 1))) {
+            marqueeShift = (marqueeShift + (coarse ? 4 : 1)) % (headerWidth + MARQUEE_GAP);
             repack = true;
         }
     } else if (marqueeShift) {

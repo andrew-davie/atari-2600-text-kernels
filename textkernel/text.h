@@ -95,7 +95,7 @@ void textUpdate();
 
 // The kernel: draws the screen. Same frame shape as the 3D kernels - call it
 // in place of them. marquee: a header too wide for the line scrolls left a
-// pixel every two frames, wrapping round (laid out in one run, a tab as a
+// pixel every two frames (4 every 8 if fixed-width, or on 36 columns), wrapping round (laid out in one run, a tab as a
 // space); off, or if the header fits, it stands still.
 void textKernel(bool marquee = false);
 
