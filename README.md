@@ -41,6 +41,28 @@ player sprites (and, with 32 or 36 columns, the missiles). Three kernels, chosen
 (Each kernel draws half the pixels on alternate frames; these screenshots
 combine two consecutive frames, as the eye does.)
 
+## CDFJ+ version (32 columns)
+
+[cdfj/](cdfj/README.md) has the 32-column kernel as a 64K CDFJ+ ROM, for
+Harmony, Melody and the UnoCart/PlusCart family's CDFJ+ support. It is built
+with DASM on Craig Daniels' CDFJ+ template. Here the 6507 runs PlusCart's
+original A and B lines from ROM, each patched immediate replaced by a fast
+fetch from a data stream that the ARM prepares. Text is proportional
+(default) or fixed-width (`make LAYOUT=fixed`).
+
+CDFJ+ has no bus stuffing, so the missile that fills the PlusCart menu's
+three undrawn columns does not fit. Fixed-width text keeps those columns on
+its gap columns and loses nothing. Proportional glyphs step off them, which
+leaves uneven gaps, as on the 36-column ELF kernel.
+
+CDFJ+, 32 columns, proportional:
+
+![Franklin's letter, proportional, CDFJ+ 32-column kernel](doc/screenshot-cdfj-32-proportional.png)
+
+CDFJ+, 32 columns, fixed-width:
+
+![Franklin's letter, fixed-width, CDFJ+ 32-column kernel](doc/screenshot-cdfj-32-fixed.png)
+
 ## Building
 
 Needs the GNU Arm Embedded toolchain (`arm-none-eabi-g++`, GCC 14 was used)
@@ -338,8 +360,12 @@ picture at pixel 159. An emulator's CRT effects (Gopher2600's blur and curvature
 pixel-perfect mode is on) or a television's overscan can hide that pixel;
 the TIA output is complete.
 
+The CDFJ+ version is verified in Gopher2600 (NTSC) only.
+
 ## Credits
 
 The font and the kernel's lineage are from the PlusCart firmware
 (https://github.com/Al-Nafuur/United-Carts-of-Atari). vcsLib is by Zack
-Scolaro. The sample texts are Benjamin Franklin's letter on the choice of a mistress (as printed in W. J. Robinson, Sexual Truths, 1919, via Wikisource), an extract from Three Men in a Boat by Jerome K. Jerome, 1889 (Project Gutenberg #308), and two tales from Boccaccio's Decameron in John Payne's translation (Project Gutenberg #23700), Mark Twain's 1601 (1880, Project Gutenberg #3200), and the GUESS listing from David H. Ahl's BASIC Computer Games (1978), via github.com/coding-horror/basic-computer-games, and Peter Norvig's spelling corrector spell.py (MIT licence), via github.com/norvig/pytudes, Kipling's If-- (Rewards and Fairies, 1910, via Wikisource), the man in the arena from Theodore Roosevelt's Citizenship in a Republic (1910, via Wikisource), and ten 20th-century quotations as given by Wikiquote.
+Scolaro. The CDFJ+ version is built on Craig Daniels' CDFJ+ template
+(https://github.com/Aganarr/CDFJplus-template), with the CDFJ+ driver by
+Chris Walton, Fred Quimby, Darrell Spice Jr and John Champeau. The sample texts are Benjamin Franklin's letter on the choice of a mistress (as printed in W. J. Robinson, Sexual Truths, 1919, via Wikisource), an extract from Three Men in a Boat by Jerome K. Jerome, 1889 (Project Gutenberg #308), and two tales from Boccaccio's Decameron in John Payne's translation (Project Gutenberg #23700), Mark Twain's 1601 (1880, Project Gutenberg #3200), and the GUESS listing from David H. Ahl's BASIC Computer Games (1978), via github.com/coding-horror/basic-computer-games, and Peter Norvig's spelling corrector spell.py (MIT licence), via github.com/norvig/pytudes, Kipling's If-- (Rewards and Fairies, 1910, via Wikisource), the man in the arena from Theodore Roosevelt's Citizenship in a Republic (1910, via Wikisource), and ten 20th-century quotations as given by Wikiquote.

@@ -1,0 +1,21 @@
+_cdfj+_template BACKUPS/
+_RELEASE set of files/
+_zips/
+_ROMs/
+.vscode/
+main/bin/
+build/
+output/
+
+*.lst
+*.sym
+*.o
+*.elf
+*.map
+*.exe
+main/defines_dasm.h
+tools/c_start
+
+# needed by the build (the top level ignores *.bin)
+!cdfjplus48_p*.bin
+!main/samples/sd2.bin
