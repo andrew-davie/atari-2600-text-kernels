@@ -27,8 +27,10 @@ blank_scanlines_aud_1				;can use .blank_scanlines_aud in any bank
 ;
 ; The PlusCart menu kernel (PlusCart.asm, _KERNEL_A and _KERNEL_B, in
 ; https://github.com/Al-Nafuur/United-Carts-of-Atari), its patched immediates
-; now fast fetches from DS0: the ARM writes a parity byte, then each glyph
-; line's 8 sprite bytes in the order the line loads them (see text.c). Both
+; now fast fetches from DS0: the ARM writes a parity byte, the header's
+; background and text colours, then for each row its glyph lines' 8 sprite
+; bytes in the order each line loads them and the next row's two colours,
+; stored in the row's blank line (see text.c). Both
 ; players show three close copies and P0 is re-strobed mid-line; lines A and
 ; B each draw half the 16 eight-pixel character pairs, alternating down a row
 ; and swapping every frame (parity), so each pixel is lit on alternate frames.
@@ -117,16 +119,6 @@ TEXT_BODY_ROWS		= 13
 	LINE_B
 	ENDM
 
-; X = the colour column: tv_type's, or PAL's on a PAL60 build (its frame is
-; the 60 Hz one, tv_type 0, with the PAL colours)
-	MAC TEXT_COLOURS
-	IFCONST TEXT_PAL60
-	ldx #1
-	ELSE
-	ldx tv_type
-	ENDIF
-	ENDM
-
 kernel_00
 	sta WSYNC			;		line 1: VBLANK on while the sprites are placed
 	lda #2
@@ -165,10 +157,9 @@ kernel_00
 	sta ENAM0
 	sta ENAM1
 	sta ENABL
-	TEXT_COLOURS			;		colours: 0 NTSC, 1 PAL, 2 SECAM
-	lda text_header,x
+	lda #DS0DATA			;		the header's colours, from its style
 	sta COLUBK
-	lda text_header_text,x
+	lda #DS0DATA
 	sta COLUP0
 	sta COLUP1
 	sta WSYNC			;		line 4
@@ -185,12 +176,6 @@ kernel_00
 
 	jsr text_row			;		the header
 
-	TEXT_COLOURS			;		in its blank line
-	lda text_back,x
-	sta COLUBK
-	lda text_text,x
-	sta COLUP0
-	sta COLUP1
 	sta WSYNC			;		a gap line
 
 	ldy #TEXT_BODY_ROWS
@@ -231,26 +216,20 @@ text_row_b
 	REPEND
 	NEXT_A
 text_row_done
-	lda #0
+	lda #0				;		by cycle 12 at the latest
 	sta GRP0
 	sta GRP1
+	lda #DS0DATA			;		the next row's colours (its style), in
+	sta COLUBK			;		the blank line, before its picture starts
+	lda #DS0DATA
+	sta COLUP0
+	sta COLUP1
 	ldy text_rows
 	rts
 
 text_hmp0			;		P0: even frames to 0, odd to 3
 	.byte #$60, #$30
 
-; colours by tv_type: NTSC, PAL, SECAM. The text area is brown ($F2 NTSC,
-; $22 PAL); SECAM takes its colour from the luminance bits alone (2 blue,
-; 14 white), so it has white on black under a blue header.
-text_back
-	.byte #$F2, #$22, #$00
-text_text
-	.byte #$08, #$0A, #$0E
-text_header
-	.byte #$04, #$04, #$02
-text_header_text
-	.byte #$0A, #$0A, #$0E
 ;@@@@@@@@@@@@@@@@@@@@@@@@@@@ Kernel 00: 32-column text @@@@@@@@@@@@@@@@@@@@@@@@
 ;@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 

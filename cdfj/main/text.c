@@ -14,9 +14,11 @@
 // one moves right until it clears (dodging).
 //
 // The kernel fast-fetches its sprite bytes from DS0, in the order each line
-// loads them: a stream is the parity, then for each row and glyph line the
-// 8 bytes of that line's pattern. There are two, one for each parity, both
-// written as a row is packed: each frame DS0 is just pointed at one.
+// loads them: a stream is the parity, the header's background and text
+// colours, then for each row its glyph lines' 8 bytes in that line's
+// pattern's order and the next row's two colours (stored in the row's blank
+// line). There are two, one for each parity: a row's bytes go to both as it
+// is packed, the colours each frame, and DS0 is just pointed at one.
 
 #define PAIRS 16
 #define PIXELS 128
@@ -34,9 +36,54 @@ static int scrollShown = -1; // scroll the rows were packed for
 static int repack(int most);
 static int pendFrom; // the first body row still to pack, or 0
 
-#define ROW_STREAM (FONT_HEIGHT * 8)          // a row's bytes in a stream
-#define STREAM (1 + TEXT_ROWS * ROW_STREAM)   // a stream's
+#define HEAD 3                                // parity, the header's colours
+#define GLYPH_BYTES (FONT_HEIGHT * 8)         // a row's glyph lines
+#define ROW_STREAM (GLYPH_BYTES + 2)          // and the next row's colours
+#define STREAM (HEAD + TEXT_ROWS * ROW_STREAM) // a stream's bytes
 static unsigned char parity;
+
+// ---------------------------------------------------------------------------
+// styles
+
+static const TextStyle defaultStyles[] = {
+    //  NTSC back, text   PAL back, text
+    {0xF2, 0x08, 0x22, 0x0A}, // 0 body: brown
+    {0x04, 0x0A, 0x04, 0x0A}, // 1 header: grey
+    {0x42, 0x0E, 0x64, 0x0E}, // 2 white on red
+    {0x1E, 0x00, 0x2E, 0x00}, // 3 black on yellow
+    {0xC2, 0x0E, 0x52, 0x0E}, // 4 white on green
+};
+static const TextStyle *styles = defaultStyles;
+static int styleCount = sizeof defaultStyles / sizeof defaultStyles[0];
+static int headerStyle = TEXT_STYLE_HEADER;
+static unsigned char lineStyle[TEXT_MAX_LINES]; // each wrapped line's style
+static unsigned char wrapStyle;                 // the style wrap is in
+
+void textSetStyles(const TextStyle *table, int count) {
+    styles = table;
+    styleCount = count;
+}
+
+void textSetHeaderStyle(int style) { headerStyle = style; }
+
+// A style's colours on this console. SECAM takes its colour from the
+// luminance bits alone (2 blue, 14 white): there the body is white on black
+// under a blue header, whatever the style.
+static void styleColours(int style, unsigned char *out) {
+    if (tv_type == _TV_TYPE_SECAM) {
+        out[0] = style == headerStyle ? 0x02 : 0x00;
+        out[1] = 0x0E;
+        return;
+    }
+    const TextStyle *s = &styles[style < styleCount ? style : 0];
+#if TEXT_PAL60
+    bool ntsc = false; // the 60 Hz frame with the PAL colours
+#else
+    bool ntsc = tv_type == _TV_TYPE_60HZ;
+#endif
+    out[0] = ntsc ? s->ntscBack : s->palBack;
+    out[1] = ntsc ? s->ntscText : s->palText;
+}
 
 // ---------------------------------------------------------------------------
 // layout
@@ -87,6 +134,7 @@ static void addLine(const char *s, int n) {
     if (lineCount < TEXT_MAX_LINES) {
         lineAt[lineCount] = s;
         lineLen[lineCount] = n;
+        lineStyle[lineCount] = wrapStyle;
         lineCount++;
     }
 }
@@ -108,6 +156,11 @@ static void wrap(int most) {
                 addLine(p, 0); // the blank line between paragraphs
                 most--;
             }
+            while (p[0] == TEXT_STYLE(0)[0] && p[1] >= '0' && p[1] <= '9') {
+                wrapStyle = (unsigned char)(p[1] - '0'); // a style for this paragraph on
+                p += 2;
+            }
+            wrapAt = p;
             paraEnd = p;
             while (*paraEnd && *paraEnd != '\n')
                 paraEnd++;
@@ -154,6 +207,7 @@ void textSet(const char *head, const char *body, bool fixed) {
     }
     RAM[_text_stream] = 0;
     RAM[_text_stream + STREAM] = 1;
+    wrapStyle = TEXT_STYLE_BODY;
     header = head;
     fixedText = fixed;
     lineCount = 0;
@@ -226,7 +280,7 @@ static void packRow(int r, const char *s, int n) {
                 bits[line][byte + 1] |= (unsigned char)(v << (8 - bit));
         }
     }
-    unsigned char *a = &RAM[_text_stream + 1 + r * ROW_STREAM]; // rows start with A
+    unsigned char *a = &RAM[_text_stream + HEAD + r * ROW_STREAM]; // rows start with A
     unsigned char *b = a + STREAM;                              // with B
     for (int line = 0; line < FONT_HEIGHT; line++) {
         unsigned char *g = bits[line];
@@ -268,7 +322,7 @@ static int repack(int most) {
         int d = scrollShown < 0 ? TEXT_BODY_ROWS : scroll - scrollShown;
         if (d == 1 || d == -1) { // a line: move the rows, pack the new one
             for (int k = 0; k < 2; k++) {
-                unsigned char *rows = &RAM[_text_stream + k * STREAM + 1];
+                unsigned char *rows = &RAM[_text_stream + k * STREAM + HEAD];
                 if (d > 0)
                     myMemcpy(rows + ROW_STREAM, rows + 2 * ROW_STREAM, ROW_STREAM * (TEXT_BODY_ROWS - 1));
                 else
@@ -290,8 +344,27 @@ static int repack(int most) {
     return packedRows;
 }
 
+// Every row's colours, in both streams: the header's after the parity, each
+// body row's after the row above it (the last row's trailer, after the last
+// row, colours the bottom margin: the body style). Rewritten every frame, so
+// they follow the scroll whatever moved the rows.
+static void colourRows(void) {
+    unsigned char c[2];
+    for (int r = 0; r <= TEXT_ROWS; r++) {
+        int line = scrollShown + r - 1;
+        styleColours(r == 0 ? headerStyle : r < TEXT_ROWS && line < lineCount ? lineStyle[line] : TEXT_STYLE_BODY, c);
+        int at = r == 0 ? 1 : HEAD + (r - 1) * ROW_STREAM + GLYPH_BYTES;
+        for (int k = 0; k < 2; k++) {
+            RAM[_text_stream + k * STREAM + at] = c[0];
+            RAM[_text_stream + k * STREAM + at + 1] = c[1];
+        }
+    }
+}
+
 void textPack(void) {
     repack(7);
+    if (header)
+        colourRows();
 
     parity ^= 1;
     setPointer(DS0PTR, _text_stream + parity * STREAM);

@@ -160,10 +160,9 @@ endif
 ifeq ($(TV_TYPE),PAL)
 CFLAGS += -DFORCE_TV_TYPE=_TV_TYPE_50HZ
 endif
-# PAL60: the 60 Hz frame with the PAL colours (TEXT_PAL60 in bank_1.asm)
+# PAL60: the 60 Hz frame with the PAL colours (TEXT_PAL60 in main/text.c)
 ifeq ($(TV_TYPE),PAL60)
-CFLAGS += -DFORCE_TV_TYPE=_TV_TYPE_60HZ
-DASM_FLAGS += -DTEXT_PAL60=1
+CFLAGS += -DFORCE_TV_TYPE=_TV_TYPE_60HZ -DTEXT_PAL60=1
 endif
 CFLAGS += -Wl,--build-id=none
 CFLAGS += -Wno-unused-function

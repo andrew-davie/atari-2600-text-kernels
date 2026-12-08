@@ -57,20 +57,36 @@ System activeSystem = SYSTEM_NTSC;
 #define PAD_BOTTOM (SCREEN_Y - PAD_TOP - HEADER_GAP - TEXT_ROWS * ROW_LINES)
 static_assert(PAD_BOTTOM >= 0, "too many text rows for the screen");
 
-// The PlusCart menu's blue, with a darker blue header. (On black the HMOVE
-// combs at the left and the 36-column kernel's black border would vanish;
-// on blue they show.)
-enum {
-    NTSC_BACK = 0x92,
-    NTSC_TEXT = 0x08,
-    NTSC_HEADER = 0x90,
-    NTSC_HEADER_TEXT = 0x0A,
-
-    PAL_BACK = 0xD2,
-    PAL_TEXT = 0x0A,
-    PAL_HEADER = 0xB0,
-    PAL_HEADER_TEXT = 0x0A,
+// The built-in styles (see TextStyle in text.h): the body in the PlusCart
+// menu's blue, the header a darker blue, and a few for emphasis. (On black
+// the HMOVE combs at the left and the 36-column kernel's black border would
+// vanish; on blue they show.)
+static const TextStyle defaultStyles[] = {
+    //  NTSC back, text   PAL back, text
+    {0x92, 0x08, 0xD2, 0x0A}, // 0 body
+    {0x90, 0x0A, 0xB0, 0x0A}, // 1 header
+    {0x42, 0x0E, 0x64, 0x0E}, // 2 white on red
+    {0x1E, 0x00, 0x2E, 0x00}, // 3 black on yellow
+    {0xC2, 0x0E, 0x52, 0x0E}, // 4 white on green
 };
+static const TextStyle *styles = defaultStyles;
+static int styleCount = sizeof defaultStyles / sizeof defaultStyles[0];
+static int headerStyle = TEXT_STYLE_HEADER;
+
+void textSetStyles(const TextStyle *table, int count) {
+    styles = table;
+    styleCount = count;
+}
+
+void textSetHeaderStyle(int style) { headerStyle = style; }
+
+// a style's colours on this console
+static void styleColours(int style, uint8_t *back, uint8_t *text) {
+    const TextStyle &s = styles[style < styleCount ? style : 0];
+    bool ntsc = activeSystem == SYSTEM_NTSC;
+    *back = ntsc ? s.ntscBack : s.palBack;
+    *text = ntsc ? s.ntscText : s.palText;
+}
 
 // ---------------------------------------------------------------------------
 // the text
@@ -84,6 +100,8 @@ enum {
 static char textBuf[TEXT_BUF_SIZE];
 static uint16_t lineStart[TEXT_MAX_LINES];
 static uint8_t lineFixed[TEXT_MAX_LINES]; // 1: fixed-width, 0: proportional
+static uint8_t lineStyle[TEXT_MAX_LINES]; // each line's style (TEXT_STYLE)
+static uint8_t wrapStyle; // the style textSet is wrapping in
 #define lines(i) (textBuf + lineStart[i])
 #define HEADER_MAX 160 // a marquee header may be longer than a line
 static char headerLine[HEADER_MAX + 1];
@@ -358,6 +376,7 @@ static void storeLine(const char *line, int used, bool fixed) {
         return;
     lineStart[lineCount] = (uint16_t)textUsed;
     lineFixed[lineCount] = fixed;
+    lineStyle[lineCount] = wrapStyle;
     lineCount++;
     char *dst = textBuf + textUsed;
     for (int i = 0; i < used; i++)
@@ -388,6 +407,7 @@ void textSet(const char *header, const char *body, int mode) {
 
     lineCount = 0;
     textUsed = 0;
+    wrapStyle = TEXT_STYLE_BODY;
     static char line[TEXT_LINE_MAX + 1];
     int used = 0; // characters on the line
     int pen = 0; // where the next glyph goes
@@ -427,6 +447,20 @@ void textSet(const char *header, const char *body, int mode) {
             continue;
         }
 
+        if (*p == TEXT_STYLE(0)[0]) {
+            // a change of style: from the next line on
+            if (used)
+                storeLine(line, used, fixed);
+            used = 0;
+            pen = 0;
+            NEW_LINE36();
+            indent = 0;
+            p++;
+            if (*p >= '0' && *p <= '9')
+                wrapStyle = (uint8_t)(*p++ - '0');
+            continue;
+        }
+
         if (*p == ' ' || *p == '\t') {
             if (*p == ' ' && indent >= 0 && used < TEXT_LINE_MAX) {
                 int end;
@@ -445,7 +479,8 @@ void textSet(const char *header, const char *body, int mode) {
         const char *w = p;
         int wlen = 0;
         while (w[wlen] && w[wlen] != ' ' && w[wlen] != '\t' && w[wlen] != '\n' &&
-               w[wlen] != TEXT_MARK_PROPORTIONAL[0] && w[wlen] != TEXT_MARK_FIXED[0])
+               w[wlen] != TEXT_MARK_PROPORTIONAL[0] && w[wlen] != TEXT_MARK_FIXED[0] &&
+               w[wlen] != TEXT_STYLE(0)[0])
             wlen++;
 
         if (indent < 0) { // a word gap, or a new line if the word does not fit
@@ -660,6 +695,12 @@ static inline uint8_t window(const uint8_t *bits, int x) {
     if ((x >> 3) + 1 < ROW_BYTES)
         w |= bits[(x >> 3) + 1];
     return (uint8_t)(w >> (8 - (x & 7)));
+}
+
+// screen row r's colours (0 is the header), for the rows as packed
+static void rowColours(int r, uint8_t *back, uint8_t *text) {
+    int line = scrollShown + r - 1;
+    styleColours(r == 0 ? headerStyle : line < lineCount ? lineStyle[line] : TEXT_STYLE_BODY, back, text);
 }
 
 // the text of screen row r (0 is the header) and its layout
@@ -1303,15 +1344,23 @@ static inline int rowTemplate40(int r, int parity) {
 // (HMP1 $80) where it is. Into template 0 the line ends with that template's
 // tail store, GRP0 for the next line's copy at pixel 0, from the hand-over
 // bytes of the row before (row - 1), packed with the next row's first line.
+// It also sets the next row's colours (rowColours), the background before
+// the line's picture starts, so the line itself is in the next row's colour.
 static void switchLine40(int row, int to) {
+    uint8_t back, text;
+    rowColours(row, &back, &text);
     static_assert(TEMPLATES40 == 2, "switch lines are written for frame40's two templates");
     vcsWrite3(GRP0, 0);  // 3
     vcsWrite3(GRP1, 0);  // 6
     vcsWrite3(ENABL, 0); // 9
     if (to == 0) {
-        vcsJmp3();                                     // 12
-        vcsJmp3();                                     // 15
-        vcsNop2n(19);                                  // 53
+        vcsWrite3(COLUBK, back);                       // 12
+        vcsWrite3(COLUP0, text);                       // 15
+        vcsWrite3(COLUP1, text);                       // 18
+        vcsWrite3(COLUPF, text);                       // 21: the ball's
+        vcsJmp3();                                     // 24
+        vcsJmp3();                                     // 27
+        vcsNop2n(13);                                  // 53
         vcsSta3(RESPONE);                              // 56: P1 at 105
         vcsNop2n(5);                                   // 66
         vcsSta3(RESP0);                                // 69: P0 at 144
@@ -1319,11 +1368,15 @@ static void switchLine40(int row, int to) {
         vcsWrite3(GRP0, rows40[0][row - 1][FONT_HEIGHT][0]); // 74: the next line's pixel 0
         vcsNop2();                                     // 76
     } else {
-        vcsWrite3(HMP0, SWITCH_HMP0_40); // 12
-        vcsWrite3(HMP1, 0x80);           // 15: P1 stays
-        vcsJmp3();                       // 18
-        vcsJmp3();                       // 21
-        vcsNop2n(11);                    // 43
+        vcsWrite3(COLUBK, back);         // 12
+        vcsWrite3(HMP0, SWITCH_HMP0_40); // 15
+        vcsWrite3(HMP1, 0x80);           // 18: P1 stays
+        vcsWrite3(COLUP0, text);         // 21
+        vcsWrite3(COLUP1, text);         // 24
+        vcsWrite3(COLUPF, text);         // 27: the ball's
+        vcsJmp3();                       // 30
+        vcsJmp3();                       // 33
+        vcsNop2n(5);                     // 43
         vcsSta3(RESP0);                  // 46: P0 at 75
         vcsNop2n(10);                    // 66
         vcsSta3(HMOVE);                  // 69: P0 2 left, to 73
@@ -1349,11 +1402,8 @@ void textKernel(bool marquee) {
         return;
     }
 
-    bool ntsc = activeSystem == SYSTEM_NTSC;
-    uint8_t backCol = ntsc ? NTSC_BACK : PAL_BACK;
-    uint8_t textCol = ntsc ? NTSC_TEXT : PAL_TEXT;
-    uint8_t headerCol = ntsc ? NTSC_HEADER : PAL_HEADER;
-    uint8_t headerTextCol = ntsc ? NTSC_HEADER_TEXT : PAL_HEADER_TEXT;
+    uint8_t headerCol, headerTextCol; // the header row's style; each body row has its own (rowColours)
+    rowColours(0, &headerCol, &headerTextCol);
 
     int parity = textFrame & 1; // which template this frame draws with
     if (BALL_FILL40)
@@ -1479,6 +1529,8 @@ void textKernel(bool marquee) {
     vcsWrite3(GRP0, 0);         // 3: before the copy that wraps to pixel 0
     vcsWrite3(GRP1, 0);         // 6
     vcsWrite3(ENABL, 0);        // 9
+    uint8_t backCol, textCol; // the first body row's
+    rowColours(1, &backCol, &textCol);
     vcsNop2(); vcsWrite3(COLUBK, backCol); // 14
     vcsNop2(); vcsWrite3(COLUP0, textCol); // 19
     vcsNop2(); vcsWrite3(COLUP1, textCol); // 24: P1 and the ball are blank by now
@@ -1787,11 +1839,8 @@ void textKernel(bool marquee) {
         return;
     }
 
-    bool ntsc = activeSystem == SYSTEM_NTSC;
-    uint8_t backCol = ntsc ? NTSC_BACK : PAL_BACK;
-    uint8_t textCol = ntsc ? NTSC_TEXT : PAL_TEXT;
-    uint8_t headerCol = ntsc ? NTSC_HEADER : PAL_HEADER;
-    uint8_t headerTextCol = ntsc ? NTSC_HEADER_TEXT : PAL_HEADER_TEXT;
+    uint8_t headerCol, headerTextCol; // the header row's style; each body row has its own (rowColours)
+    rowColours(0, &headerCol, &headerTextCol);
 
     // even frames start each row with type A, odd with B
     bool even = (textFrame++ & 1) == 0;
@@ -1885,12 +1934,15 @@ void textKernel(bool marquee) {
 
     for (int r = 0; r < TEXT_ROWS; r++) {
         bool a = (r & 1) == !even;
-        drawRow36(rows36[r], a, r ? textCol : headerTextCol);
+        uint8_t back, text, nextBack, nextText;
+        rowColours(r, &back, &text);
+        drawRow36(rows36[r], a, text);
         if (r + 1 < TEXT_ROWS) {
+            rowColours(r + 1, &nextBack, &nextText);
             if (a)
-                endRowA36(ballScreen36(r + 1), backCol, textCol);
+                endRowA36(ballScreen36(r + 1), nextBack, nextText);
             else
-                endRowB36(ballScreen36(r + 1), backCol, textCol);
+                endRowB36(ballScreen36(r + 1), nextBack, nextText);
         } else {
             vcsSta3(RESP0);
             vcsWrite3(GRP0, 0);
@@ -1983,7 +2035,9 @@ static inline void lineB(const uint8_t *g) {
 
 // A row of text: 12 glyph lines, cycle exact from cycle 0 of the first, then
 // the sprites and missile cleared and a WSYNC to end the blank 13th line
-static void drawRow(const uint8_t (*row)[ROW32], bool startWithA) {
+// ... and, unless it is the last, the next row's colours (rowColours) at the
+// start of that 13th line, so the line is in the next row's colour
+static void drawRow(const uint8_t (*row)[ROW32], bool startWithA, int nextRow) {
     for (int line = 0; line < FONT_HEIGHT; line++) {
         bool a = ((line & 1) == 0) == startWithA;
         if (a) {
@@ -2004,6 +2058,13 @@ static void drawRow(const uint8_t (*row)[ROW32], bool startWithA) {
     vcsWrite3(GRP0, 0);
     vcsWrite3(GRP1, 0);
     vcsWrite3(ENAM0, 0);
+    if (nextRow < TEXT_ROWS) {
+        uint8_t back, text;
+        rowColours(nextRow, &back, &text);
+        vcsWrite3(COLUBK, back); // 12
+        vcsWrite3(COLUP0, text); // 15
+        vcsWrite3(COLUP1, text); // 18
+    }
     vcsSta3(WSYNC);
 }
 
@@ -2016,11 +2077,8 @@ void textKernel(bool marquee) {
         return;
     }
 
-    bool ntsc = activeSystem == SYSTEM_NTSC;
-    uint8_t backCol = ntsc ? NTSC_BACK : PAL_BACK;
-    uint8_t textCol = ntsc ? NTSC_TEXT : PAL_TEXT;
-    uint8_t headerCol = ntsc ? NTSC_HEADER : PAL_HEADER;
-    uint8_t headerTextCol = ntsc ? NTSC_HEADER_TEXT : PAL_HEADER_TEXT;
+    uint8_t headerCol, headerTextCol; // the header row's style; each body row has its own (rowColours)
+    rowColours(0, &headerCol, &headerTextCol);
 
     // even frames start each row with pattern A and P0 at x = 0; odd frames
     // with pattern B and P0 at x = 3, which the B line's first HMOVE moves to 8
@@ -2083,8 +2141,10 @@ void textKernel(bool marquee) {
     for (int i = 0; i < PAD_TOP; i++)
         vcsSta3(WSYNC);
 
-    drawRow(rows32[0], even);
+    drawRow(rows32[0], even, TEXT_ROWS); // the header keeps its colours through its 13th line
 
+    uint8_t backCol, textCol; // the gap under the header takes the first body row's
+    rowColours(1, &backCol, &textCol);
     vcsNop2(); vcsWrite3(COLUBK, backCol);
     vcsNop2(); vcsWrite3(COLUP0, textCol);
     vcsNop2(); vcsWrite3(COLUP1, textCol);
@@ -2092,7 +2152,7 @@ void textKernel(bool marquee) {
         vcsSta3(WSYNC);
 
     for (int r = 1; r < TEXT_ROWS; r++)
-        drawRow(rows32[r], even);
+        drawRow(rows32[r], even, r + 1);
 
     for (int i = 0; i < PAD_BOTTOM; i++)
         vcsSta3(WSYNC);

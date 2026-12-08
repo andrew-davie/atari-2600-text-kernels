@@ -33,12 +33,21 @@ Needs `arm-none-eabi-gcc` (see `TOOLCHAIN` in the Makefile) and DASM at
                     #   text32_{fixed,proportional}_{ntsc,pal,pal60}.bin
 
 `TV_TYPE` (Makefile) is `NTSC` by default. `NTSC`, `PAL` and `PAL60` set the
-frame (262 lines at 60 Hz, 312 at 50 Hz, or 262 at 60 Hz) and the colours:
-the text area is brown (`$F2` NTSC, `$22` PAL and PAL60) under a grey header.
-A ROM is built for one TV type, unlike the ELF version, which asks the
+frame (262 lines at 60 Hz, 312 at 50 Hz, or 262 at 60 Hz) and which colour of
+each style is used (PAL60 uses the PAL ones). A ROM is built for one TV type, unlike the ELF version, which asks the
 firmware. `AUTO` keeps the template's startup timing, but its two
 measurements are only about 1% apart. This build's code layout alone made
 Gopher2600 read PAL.
+
+Colours come from styles, as in the ELF version: a table of background and
+text colours for NTSC and PAL, and a marker at the start of a paragraph,
+`TEXT_STYLE(2) "Careful!\n"`, that sets the style from there on. The
+built-in styles are 0 body (brown), 1 header (grey), 2 white on red, 3 black
+on yellow and 4 white on green; `textSetStyles` and `textSetHeaderStyle` in
+`main/text.h` change them. A row's colours cover its glyph lines and the
+blank line above it. The demo sets the greeting in red and the signature in
+green. On SECAM, which takes colour from the luminance bits alone, the text
+is white on black under a blue header whatever the style.
 
 Controls: up and down scroll a line, left and right a page. A scroll waits
 for the start of a frame pair, so every scroll position is shown for whole
@@ -95,14 +104,17 @@ below).
   rows. A row is a subroutine of 12 unrolled glyph lines, in two versions by
   the frame's parity (A first or B first).
 - `main/text.c`: wrapping, scrolling and packing. There are two streams, one
-  for rows that start with line A and one for B: a parity byte, then each
-  glyph line's 8 sprite bytes in the order that line loads them. A row is
-  written to both when it changes, and each frame DS0 points at one. Packing
+  for rows that start with line A and one for B: a parity byte, the header's
+  two colours, then for each row its glyph lines' 8 sprite bytes in the
+  order each line loads them and the next row's two colours, which the
+  kernel stores in the row's blank line. A row is written to both streams
+  when it changes, the colours every frame, and DS0 points at one. Packing
   is slow on the ARM (about 15,000 cycles a proportional row), so a page's
   rows are split between the lower and upper VBlank calls. The body is
   wrapped a few lines at a time in the time those calls have left.
 - `main/font_prop.h`: generated from `../textkernel/font.h` (`font[]`).
 - `main/font_fixed.h`: generated from `../textkernel/font.h` (`fontFixed[]`).
-- `main/franklin.h`: the demo text, from `../source/franklin.h`.
+- `main/franklin.h`: the demo text, from `../source/franklin.h`, with a few
+  style markers.
 - The rest is the template: the CDFJ+ driver, the frame loop (`bank_0.asm`),
   SaveKey, sound, and the unused demo kernel and states.

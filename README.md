@@ -151,6 +151,36 @@ Which one is used:
 The header row follows the `mode` given to `textSet` (markers in the body do
 not change it).
 
+### Colours: styles per line
+
+Every row has a background and a text colour, picked from a table of
+**styles**. Each style gives both colours for NTSC and for PAL (PAL60 uses
+the PAL ones), so text never names raw colour values:
+
+    struct TextStyle { uint8_t ntscBack, ntscText, palBack, palText; };
+
+The built-in table has 0 body (blue), 1 header (darker blue), 2 white on red,
+3 black on yellow and 4 white on green. A program can supply its own with
+`textSetStyles(table, count)` before `textSet`. The header row uses style 1,
+or `textSetHeaderStyle(n)`. The body starts in style 0.
+
+A marker in the body changes the style from the next line on, the same way
+the layout markers work. Put it at the start of a paragraph:
+
+    TEXT_STYLE(2) "Careful: this paragraph is white on red.\n"
+    TEXT_STYLE(0) "Back to normal.\n"
+
+The number is one digit. Wrapping records each line's style, so a styled
+paragraph keeps its colours however it wraps and wherever it scrolls. The
+blank line after a paragraph takes that paragraph's style.
+
+Colours change between rows, never within one: a row's glyph lines have no
+spare cycles, so the colours are written in the blank line above each row.
+A row's colours therefore cover its 12 glyph lines and the line above it.
+All three ELF kernels and the CDFJ+ version support styles (the CDFJ+
+built-in table has a brown body and grey header). The quotations demo sets a
+few quotations in styles 2, 3 and 4.
+
 ### Undrawn pixels, and which modes lose ink to them
 
 Two of the kernels have pixel columns they cannot light (details in the kernel

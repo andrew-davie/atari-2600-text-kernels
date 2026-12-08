@@ -1,5 +1,5 @@
-// Copied from ../source/franklin.h, without its layout marker (the CDFJ+
-// kernel is fixed-width only)
+// Copied from ../source/franklin.h, without its layout marker, with a few
+// style markers (TEXT_STYLE, from text.h) to show the colours
 #ifndef FRANKLIN_H
 #define FRANKLIN_H
 
@@ -10,9 +10,9 @@
 // separated by newlines; the text screen wraps the words to fit the line.
 
 static const char franklin[] =
-        "My dear Friend:--\n"
+    TEXT_STYLE(2) "My dear Friend:--\n"
 
-    "I know of no medicine fit to diminish the violent inclinations you "
+    TEXT_STYLE(0) "I know of no medicine fit to diminish the violent inclinations you "
     "mention, and if I did, I think I could not communicate it to you. Marriage"
     " is the proper remedy. It is the most natural state of man and therefore "
     "the state in which you are most likely to find real happiness. Your "
@@ -75,7 +75,7 @@ static const char franklin[] =
 
     "But still I advise you to marry directly.\n"
 
-    "Your affectionate friend, Benj. Franklin.\n"
+    TEXT_STYLE(4) "Your affectionate friend, Benj. Franklin.\n"
 
     ;
 

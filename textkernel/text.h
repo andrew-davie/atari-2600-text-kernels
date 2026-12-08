@@ -82,6 +82,34 @@ enum {
 #define TEXT_MARK_PROPORTIONAL "\x01"
 #define TEXT_MARK_FIXED "\x02"
 
+// Colours, per row: a style is a background and a text colour for each TV
+// type. A body line takes the style in force where it was wrapped; a marker
+// in the body changes it from the next line on (like the layout markers), so
+// put it at the start of a paragraph: TEXT_STYLE(2) "Careful!\n". The style
+// number is one digit, an index into the style table. A row's colours cover
+// its 12 glyph lines and the blank line above it.
+struct TextStyle {
+    uint8_t ntscBack, ntscText; // NTSC
+    uint8_t palBack, palText;   // PAL and PAL60
+};
+#define TEXT_STYLE(n) "\x03" #n
+
+// The built-in styles (used until textSetStyles):
+//   0 body (blue), 1 header (darker blue), 2 white on red, 3 black on yellow,
+//   4 white on green
+enum {
+    TEXT_STYLE_BODY = 0,
+    TEXT_STYLE_HEADER = 1,
+};
+
+// Use the program's own style table (kept, not copied); a style number past
+// its end draws as style 0. Call before textSet.
+void textSetStyles(const TextStyle *styles, int count);
+
+// The header row's style (default TEXT_STYLE_HEADER); the body starts in
+// TEXT_STYLE_BODY.
+void textSetHeaderStyle(int style);
+
 // Lay out a text: word-wrap it to the line width. Newlines end a paragraph,
 // and paragraphs are separated by a blank line. In the header a tab
 // right-aligns what follows it. mode is the layout, TEXT_PROPORTIONAL or
