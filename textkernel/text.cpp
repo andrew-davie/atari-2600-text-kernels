@@ -117,11 +117,32 @@ static inline const Glyph *glyphArt(char c, bool fixed) {
 // string goes on past n). Careful with loops that scan to a string's end:
 // GCC turns a bare one into a call to strlen, which the firmware does not
 // provide (the ARM faults, and the mock build can't tell).
+static int layoutFrom(int pen, const char *s, int n, uint8_t *x, int *end, bool fixed);
+
+static inline bool placing(char c) { return c == TEXT_MARK_AT || c == TEXT_MARK_RIGHT; }
+
+// how wide a run of text is (to the next placing marker, break, tab or the end)
+static int runWidth(const char *s, bool fixed) {
+    int k = 0;
+    while (k < TEXT_LINE_MAX && s[k] && !placing(s[k]) && s[k] != TEXT_BREAK[0] && s[k] != '\t' && s[k] != '\n')
+        k++;
+    int end = 0;
+    layoutFrom(0, s, k, 0, &end, fixed);
+    return end;
+}
+
 static int layoutFrom(int pen, const char *s, int n, uint8_t *x, int *end, bool fixed) {
     int e = pen;
     for (int i = 0; i != n && s[i]; i++) {
         int px;
-        if (fixed) {
+        if (placing(s[i])) { // the pen jumps: the run starts (or ends) at a pixel
+            int at = (uint8_t)s[i + 1] & 0x7F;
+            if (s[i] == TEXT_MARK_RIGHT)
+                at -= runWidth(s + i + 2, fixed);
+            pen = e = px = at < 0 ? 0 : at;
+        } else if ((uint8_t)s[i] & 0x80) { // a placing marker's pixel: no width
+            px = e = pen;
+        } else if (fixed) {
             px = pen + FIXED_INSET;
             e = px + FIXED_WIDTH;
             pen += FIXED_CELL;
@@ -224,6 +245,18 @@ void textSet(const char *header, const char *body, int mode) {
             continue;
         }
 
+        if (*p == TEXT_BREAK[0]) {
+            // end of line, no blank line after it
+            storeLine(line, used, fixed);
+            used = 0;
+            pen = 0;
+            indent = 0;
+            p++;
+            if (lineCount >= TEXT_MAX_LINES)
+                break;
+            continue;
+        }
+
         if (*p == TEXT_MARK_PROPORTIONAL[0] || *p == TEXT_MARK_FIXED[0]) {
             // a change of layout: from the next line on
             if (used)
@@ -253,7 +286,7 @@ void textSet(const char *header, const char *body, int mode) {
         // a word
         const char *w = p;
         int wlen = 0;
-        while (w[wlen] && w[wlen] != ' ' && w[wlen] != '\t' && w[wlen] != '\n' &&
+        while (w[wlen] && w[wlen] != ' ' && w[wlen] != '\t' && w[wlen] != '\n' && w[wlen] != TEXT_BREAK[0] &&
                w[wlen] != TEXT_MARK_PROPORTIONAL[0] && w[wlen] != TEXT_MARK_FIXED[0])
             wlen++;
 
@@ -379,8 +412,8 @@ static void rowBits(const char *text, bool fixed, RowBits bits) {
             bits[line][i] = 0;
     int n = layoutLine(text, fixed);
     for (int c = 0; c < n; c++) {
-        if (text[c] == '\t' || text[c] == ' ')
-            continue;
+        if (text[c] == '\t' || text[c] == ' ' || (uint8_t)text[c] < ' ' || (uint8_t)text[c] & 0x80)
+            continue; // nothing to draw: spaces, markers
         const Glyph *g = glyphArt(text[c], fixed);
         int px = TEXT_ORIGIN + penX[c];
         if (!fixed && text[c] == ',' && px > 0)

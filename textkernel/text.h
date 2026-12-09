@@ -71,6 +71,20 @@ enum {
 #define TEXT_MARK_PROPORTIONAL "\x01"
 #define TEXT_MARK_FIXED "\x02"
 
+// Placing text on a line (both layouts):
+//   TEXT_BREAK          ends the line, with no blank line after it (an empty
+//                       line if the line is empty)
+//   TEXT_AT(x)          the text after it starts at pixel x (0-127) of the line
+//   TEXT_RIGHT(x)       the text after it, up to the next of these or the
+//                       line's end, ends at pixel x (right-aligned)
+// TEXT_AT and TEXT_RIGHT are two characters: the marker, then 0x80 | x. They
+// don't break words, so text placed with them doesn't wrap at its spaces if
+// they are TEXT_HARD_SPACE instead.
+#define TEXT_BREAK "\x1c"
+#define TEXT_MARK_AT '\x1d'
+#define TEXT_MARK_RIGHT '\x1e'
+#define TEXT_HARD_SPACE '\x1f' // drawn as a space, but not a word break
+
 // Lay out a text: word-wrap it to the line width. Newlines end a paragraph,
 // and paragraphs are separated by a blank line. In the header a tab
 // right-aligns what follows it. mode is the layout, TEXT_PROPORTIONAL or
