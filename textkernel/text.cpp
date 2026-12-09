@@ -61,7 +61,16 @@ enum {
     PAL_TEXT = 0x0A,
     PAL_HEADER = 0xB0,
     PAL_HEADER_TEXT = 0x0A,
+
+    // the background of a highlighted line (textHighlight)
+    NTSC_HIGHLIGHT = 0x96,
+    PAL_HIGHLIGHT = 0xD6,
 };
+
+// the body line drawn on the highlight colour (-1: none)
+static int highlightLine = -1;
+
+void textHighlight(int line) { highlightLine = line; }
 
 // ---------------------------------------------------------------------------
 // the text
@@ -329,6 +338,7 @@ void textSet(const char *header, const char *body, int mode) {
 
     scroll = 0;
     scrollShown = -1;
+    highlightLine = -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -1147,7 +1157,9 @@ static inline void lineB(const uint8_t *g) {
 
 // A row of text: 12 glyph lines, cycle exact from cycle 0 of the first, then
 // the sprites and missile cleared and a WSYNC to end the blank 13th line
-static void drawRow(const uint8_t (*row)[ROW32], bool startWithA) {
+// back: the background from the blank line on - the colour of the row below
+// (its blank line is the one above it)
+static void drawRow(const uint8_t (*row)[ROW32], bool startWithA, uint8_t back) {
     for (int line = 0; line < FONT_HEIGHT; line++) {
         bool a = ((line & 1) == 0) == startWithA;
         if (a) {
@@ -1168,6 +1180,7 @@ static void drawRow(const uint8_t (*row)[ROW32], bool startWithA) {
     vcsWrite3(GRP0, 0);
     vcsWrite3(GRP1, 0);
     vcsWrite3(ENAM0, 0);
+    vcsWrite3(COLUBK, back); // ~cycle 12: still in the horizontal blank, so the whole line
     vcsSta3(WSYNC);
 }
 
@@ -1181,6 +1194,12 @@ void textKernel() {
     uint8_t textCol = ntsc ? NTSC_TEXT : PAL_TEXT;
     uint8_t headerCol = ntsc ? NTSC_HEADER : PAL_HEADER;
     uint8_t headerTextCol = ntsc ? NTSC_HEADER_TEXT : PAL_HEADER_TEXT;
+    uint8_t highlightCol = ntsc ? NTSC_HIGHLIGHT : PAL_HIGHLIGHT;
+
+    // each body row's background (screen row r is body line scroll + r - 1)
+    uint8_t rowBack[TEXT_ROWS + 1];
+    for (int r = 1; r <= TEXT_ROWS; r++)
+        rowBack[r] = r < TEXT_ROWS && scroll + r - 1 == highlightLine ? highlightCol : backCol;
 
     // even frames start each row with pattern A and P0 at x = 0; odd frames
     // with pattern B and P0 at x = 3, which the B line's first HMOVE moves to 8
@@ -1242,16 +1261,19 @@ void textKernel() {
     for (int i = 0; i < PAD_TOP; i++)
         vcsSta3(WSYNC);
 
-    drawRow(rows32[0], even);
+    drawRow(rows32[0], even, headerCol);
 
     vcsNop2(); vcsWrite3(COLUBK, backCol);
     vcsNop2(); vcsWrite3(COLUP0, textCol);
     vcsNop2(); vcsWrite3(COLUP1, textCol);
-    for (int i = 0; i < HEADER_GAP; i++)
+    for (int i = 0; i < HEADER_GAP - 1; i++)
         vcsSta3(WSYNC);
+    // the last line of the gap in the first row's colour, as each row's blank line above it
+    vcsNop2(); vcsWrite3(COLUBK, rowBack[1]);
+    vcsSta3(WSYNC);
 
     for (int r = 1; r < TEXT_ROWS; r++)
-        drawRow(rows32[r], even);
+        drawRow(rows32[r], even, rowBack[r + 1]);
 
     for (int i = 0; i < PAD_BOTTOM; i++)
         vcsSta3(WSYNC);

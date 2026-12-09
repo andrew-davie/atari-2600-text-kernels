@@ -96,6 +96,11 @@ void textSet(const char *header, const char *body, int mode);
 // line, left/right a page) and prepare the rows for the kernel
 void textUpdate();
 
+// Draw body line `line` (counting from 0, as laid out) on the highlight
+// background, from the blank line above it to its foot; -1 for none. textSet
+// clears it. (The 32-column kernel only.)
+void textHighlight(int line);
+
 // The kernel: draws the screen. Same frame shape as the 3D kernels - call it
 // in place of them.
 void textKernel();
