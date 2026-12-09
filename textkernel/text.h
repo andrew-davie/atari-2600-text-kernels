@@ -109,6 +109,10 @@ void textHighlight(int line);
 enum { TEXT_BACK_NORMAL, TEXT_BACK_HIGHLIGHT, TEXT_BACK_HEADER, TEXT_BACK_COLOUR = 0x100 };
 void textLineBack(int line, int back);
 
+// One body line drawn in its own text colour (a TIA colour, for the TV system
+// in use); -1 for none. textSet clears it. (The 32-column kernel only.)
+void textLineColour(int line, uint8_t colour);
+
 // The kernel: draws the screen. Same frame shape as the 3D kernels - call it
 // in place of them.
 void textKernel();

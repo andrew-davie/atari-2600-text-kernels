@@ -74,6 +74,15 @@ static uint16_t lineBack[TEXT_MAX_LINES];
 
 void textHighlight(int line) { highlightLine = line; }
 
+// one body line drawn in its own text colour (-1: none)
+static int colouredLine = -1;
+static uint8_t colouredText;
+
+void textLineColour(int line, uint8_t colour) {
+    colouredLine = line;
+    colouredText = colour;
+}
+
 void textLineBack(int line, int back) {
     if (line >= 0 && line < TEXT_MAX_LINES)
         lineBack[line] = (uint16_t)back;
@@ -346,6 +355,7 @@ void textSet(const char *header, const char *body, int mode) {
     scroll = 0;
     scrollShown = -1;
     highlightLine = -1;
+    colouredLine = -1;
     for (int i = 0; i < TEXT_MAX_LINES; i++)
         lineBack[i] = TEXT_BACK_NORMAL;
 }
@@ -1166,9 +1176,9 @@ static inline void lineB(const uint8_t *g) {
 
 // A row of text: 12 glyph lines, cycle exact from cycle 0 of the first, then
 // the sprites and missile cleared and a WSYNC to end the blank 13th line
-// back: the background from the blank line on - the colour of the row below
-// (its blank line is the one above it)
-static void drawRow(const uint8_t (*row)[ROW32], bool startWithA, uint8_t back) {
+// back, text: the background and text colours from the blank line on - the
+// row below's (its blank line is the one above it)
+static void drawRow(const uint8_t (*row)[ROW32], bool startWithA, uint8_t back, uint8_t text) {
     for (int line = 0; line < FONT_HEIGHT; line++) {
         bool a = ((line & 1) == 0) == startWithA;
         if (a) {
@@ -1190,6 +1200,8 @@ static void drawRow(const uint8_t (*row)[ROW32], bool startWithA, uint8_t back) 
     vcsWrite3(GRP1, 0);
     vcsWrite3(ENAM0, 0);
     vcsWrite3(COLUBK, back); // ~cycle 12: still in the horizontal blank, so the whole line
+    vcsWrite3(COLUP0, text);  // (nothing is drawn on this line: any time will do)
+    vcsWrite3(COLUP1, text);
     vcsSta3(WSYNC);
 }
 
@@ -1206,9 +1218,10 @@ void textKernel() {
     uint8_t highlightCol = ntsc ? NTSC_HIGHLIGHT : PAL_HIGHLIGHT;
 
     // each body row's background (screen row r is body line scroll + r - 1)
-    uint8_t rowBack[TEXT_ROWS + 1];
+    uint8_t rowBack[TEXT_ROWS + 1], rowText[TEXT_ROWS + 1];
     for (int r = 1; r <= TEXT_ROWS; r++) {
         int line = scroll + r - 1;
+        rowText[r] = r < TEXT_ROWS && line == colouredLine ? colouredText : textCol;
         int back = r < TEXT_ROWS && line < TEXT_MAX_LINES ? lineBack[line] : TEXT_BACK_NORMAL;
         if (r < TEXT_ROWS && line == highlightLine)
             back = TEXT_BACK_HIGHLIGHT;
@@ -1276,7 +1289,7 @@ void textKernel() {
     for (int i = 0; i < PAD_TOP; i++)
         vcsSta3(WSYNC);
 
-    drawRow(rows32[0], even, headerCol);
+    drawRow(rows32[0], even, headerCol, headerTextCol);
 
     vcsNop2(); vcsWrite3(COLUBK, backCol);
     vcsNop2(); vcsWrite3(COLUP0, textCol);
@@ -1285,10 +1298,12 @@ void textKernel() {
         vcsSta3(WSYNC);
     // the last line of the gap in the first row's colour, as each row's blank line above it
     vcsNop2(); vcsWrite3(COLUBK, rowBack[1]);
+    vcsNop2(); vcsWrite3(COLUP0, rowText[1]);
+    vcsNop2(); vcsWrite3(COLUP1, rowText[1]);
     vcsSta3(WSYNC);
 
     for (int r = 1; r < TEXT_ROWS; r++)
-        drawRow(rows32[r], even, rowBack[r + 1]);
+        drawRow(rows32[r], even, rowBack[r + 1], rowText[r + 1]);
 
     for (int i = 0; i < PAD_BOTTOM; i++)
         vcsSta3(WSYNC);
