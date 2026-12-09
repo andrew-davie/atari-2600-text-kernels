@@ -173,9 +173,15 @@ static int layoutFrom(int pen, const char *s, int n, uint8_t *x, int *end, bool 
             pen += FIXED_CELL;
         } else {
             const Glyph *g = glyph(s[i]);
+            // a Y's arms leave room: it tucks a column in at each side
+            // (starting a pixel left, unless it's at the start of the line,
+            // and with no gap after it)
+            bool y = s[i] == 'Y';
+            if (y && pen > 0)
+                pen--;
             px = pen;
             e = px + g->width;
-            pen = e + ((g->flags & FONT_NOSPACE) ? 0 : FONT_GAP);
+            pen = e + ((g->flags & FONT_NOSPACE) || y ? 0 : FONT_GAP);
             // a comma or full stop tucks in a column under an r's arm
             if (s[i] == 'r' && (s[i + 1] == ',' || s[i + 1] == '.'))
                 pen--;
