@@ -70,13 +70,13 @@ enum {
 // the body line drawn on the highlight colour (-1: none), and each line's
 // own background (TEXT_BACK_...)
 static int highlightLine = -1;
-static uint8_t lineBack[TEXT_MAX_LINES];
+static uint16_t lineBack[TEXT_MAX_LINES];
 
 void textHighlight(int line) { highlightLine = line; }
 
 void textLineBack(int line, int back) {
     if (line >= 0 && line < TEXT_MAX_LINES)
-        lineBack[line] = (uint8_t)back;
+        lineBack[line] = (uint16_t)back;
 }
 
 // ---------------------------------------------------------------------------
@@ -1212,7 +1212,8 @@ void textKernel() {
         int back = r < TEXT_ROWS && line < TEXT_MAX_LINES ? lineBack[line] : TEXT_BACK_NORMAL;
         if (r < TEXT_ROWS && line == highlightLine)
             back = TEXT_BACK_HIGHLIGHT;
-        rowBack[r] = back == TEXT_BACK_HIGHLIGHT ? highlightCol : back == TEXT_BACK_HEADER ? headerCol : backCol;
+        rowBack[r] = back & TEXT_BACK_COLOUR ? (uint8_t)back
+                   : back == TEXT_BACK_HIGHLIGHT ? highlightCol : back == TEXT_BACK_HEADER ? headerCol : backCol;
     }
 
     // even frames start each row with pattern A and P0 at x = 0; odd frames
