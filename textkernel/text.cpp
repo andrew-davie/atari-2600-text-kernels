@@ -67,10 +67,17 @@ enum {
     PAL_HIGHLIGHT = 0xD6,
 };
 
-// the body line drawn on the highlight colour (-1: none)
+// the body line drawn on the highlight colour (-1: none), and each line's
+// own background (TEXT_BACK_...)
 static int highlightLine = -1;
+static uint8_t lineBack[TEXT_MAX_LINES];
 
 void textHighlight(int line) { highlightLine = line; }
+
+void textLineBack(int line, int back) {
+    if (line >= 0 && line < TEXT_MAX_LINES)
+        lineBack[line] = (uint8_t)back;
+}
 
 // ---------------------------------------------------------------------------
 // the text
@@ -339,6 +346,8 @@ void textSet(const char *header, const char *body, int mode) {
     scroll = 0;
     scrollShown = -1;
     highlightLine = -1;
+    for (int i = 0; i < TEXT_MAX_LINES; i++)
+        lineBack[i] = TEXT_BACK_NORMAL;
 }
 
 // ---------------------------------------------------------------------------
@@ -1198,8 +1207,13 @@ void textKernel() {
 
     // each body row's background (screen row r is body line scroll + r - 1)
     uint8_t rowBack[TEXT_ROWS + 1];
-    for (int r = 1; r <= TEXT_ROWS; r++)
-        rowBack[r] = r < TEXT_ROWS && scroll + r - 1 == highlightLine ? highlightCol : backCol;
+    for (int r = 1; r <= TEXT_ROWS; r++) {
+        int line = scroll + r - 1;
+        int back = r < TEXT_ROWS && line < TEXT_MAX_LINES ? lineBack[line] : TEXT_BACK_NORMAL;
+        if (r < TEXT_ROWS && line == highlightLine)
+            back = TEXT_BACK_HIGHLIGHT;
+        rowBack[r] = back == TEXT_BACK_HIGHLIGHT ? highlightCol : back == TEXT_BACK_HEADER ? headerCol : backCol;
+    }
 
     // even frames start each row with pattern A and P0 at x = 0; odd frames
     // with pattern B and P0 at x = 3, which the B line's first HMOVE moves to 8

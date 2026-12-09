@@ -101,6 +101,13 @@ void textUpdate();
 // clears it. (The 32-column kernel only.)
 void textHighlight(int line);
 
+// A body line's own background, from the blank line above it to its foot:
+// the body's, the highlight's or the header's colour. textSet resets them all
+// to TEXT_BACK_NORMAL; a highlighted line is drawn highlighted whatever this
+// says. (The 32-column kernel only.)
+enum { TEXT_BACK_NORMAL, TEXT_BACK_HIGHLIGHT, TEXT_BACK_HEADER };
+void textLineBack(int line, int back);
+
 // The kernel: draws the screen. Same frame shape as the 3D kernels - call it
 // in place of them.
 void textKernel();
