@@ -113,6 +113,26 @@ void textLineBack(int line, int back);
 // in use); -1 for none. textSet clears it. (The 32-column kernel only.)
 void textLineColour(int line, uint8_t colour);
 
+// A footer: the last screen row, fixed while the body scrolls above it (one
+// row fewer), drawn on its own background in its own text colour (TIA
+// colours, for the TV system in use) and laid out as the header is (a tab
+// right-aligns). Empty or null for none; textSet clears it. (The 32-column
+// kernel only.)
+void textFooter(const char *text, uint8_t back, uint8_t colour);
+
+// A bitmap in a text screen (32 columns only): 128 pixels a line (screen
+// 16-143), 16 bytes, bit 7 of byte 0 the left pixel; each line shows half
+// its pixels a frame (the two patterns' pairs, swapping each frame), so a lit
+// pixel is at half strength. textBitmapPack packs a line (in the overblank)
+// into TEXT_BITMAP_BYTES. textKernelBitmap draws the screen as textKernel,
+// but with count bitmap lines (ink on back) in place of the first
+// rowsReplaced body rows: the header, the bitmap, then the rest of the rows
+// (each set up afresh, so 3 lines longer); a bitmap too long for the screen
+// is cut short.
+#define TEXT_BITMAP_BYTES 19
+void textBitmapPack(const uint8_t *bits, uint8_t *out);
+void textKernelBitmap(const uint8_t (*lines)[TEXT_BITMAP_BYTES], int count, uint8_t back, uint8_t ink, int rowsReplaced);
+
 // The kernel: draws the screen. Same frame shape as the 3D kernels - call it
 // in place of them.
 void textKernel();

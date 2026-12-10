@@ -83,6 +83,11 @@ void textLineColour(int line, uint8_t colour) {
     colouredText = colour;
 }
 
+// the footer: the last screen row, fixed while the body scrolls above it
+static char footerLine[TEXT_LINE_MAX + 1];
+static bool hasFooter = false;
+static uint8_t footerBack, footerText;
+
 void textLineBack(int line, int back) {
     if (line >= 0 && line < TEXT_MAX_LINES)
         lineBack[line] = (uint16_t)back;
@@ -108,6 +113,22 @@ static int scroll = 0;       // first body line on screen
 static int scrollShown = -1; // scroll the rows were packed for
 
 static int textFrame = 0;
+
+// body rows on screen: all but the header, and the footer if there is one
+static inline int bodyRows() { return TEXT_BODY_ROWS - (hasFooter ? 1 : 0); }
+
+void textFooter(const char *text, uint8_t back, uint8_t colour) {
+    int len = 0;
+    while (text && text[len] && len < TEXT_LINE_MAX) {
+        footerLine[len] = text[len];
+        len++;
+    }
+    footerLine[len] = 0;
+    hasFooter = len > 0;
+    footerBack = back;
+    footerText = colour;
+    scrollShown = -1; // the rows repacked
+}
 
 // ---------------------------------------------------------------------------
 // metrics
@@ -362,6 +383,7 @@ void textSet(const char *header, const char *body, int mode) {
     scrollShown = -1;
     highlightLine = -1;
     colouredLine = -1;
+    hasFooter = false;
     for (int i = 0; i < TEXT_MAX_LINES; i++)
         lineBack[i] = TEXT_BACK_NORMAL;
 }
@@ -482,6 +504,10 @@ static const char *rowText(int r, bool *fixed) {
     if (r == 0) {
         *fixed = headerFixed;
         return headerLine;
+    }
+    if (hasFooter && r == TEXT_ROWS - 1) {
+        *fixed = headerFixed;
+        return footerLine;
     }
     int line = scroll + r - 1;
     *fixed = line < lineCount ? lineFixed[line] : false;
@@ -847,7 +873,7 @@ void textUpdate() {
 
     static int held = 0;
 
-    int maxScroll = lineCount - TEXT_BODY_ROWS;
+    int maxScroll = lineCount - bodyRows();
     if (maxScroll < 0)
         maxScroll = 0;
 
@@ -857,9 +883,9 @@ void textUpdate() {
     else if (Joy0_Down)
         step = 1;
     else if (Joy0_Left)
-        step = -TEXT_BODY_ROWS;
+        step = -bodyRows();
     else if (Joy0_Right)
-        step = TEXT_BODY_ROWS;
+        step = bodyRows();
 
     if (!step)
         held = 0;
@@ -1211,20 +1237,16 @@ static void drawRow(const uint8_t (*row)[ROW32], bool startWithA, uint8_t back, 
     vcsSta3(WSYNC);
 }
 
-void textKernel() {
-
-    if (scrollShown < 0)
-        packScreen();
-
+// each screen row's background and text colours (row 0, the header)
+static void screenColours(uint8_t *rowBack, uint8_t *rowText) {
     bool ntsc = activeSystem == SYSTEM_NTSC;
     uint8_t backCol = ntsc ? NTSC_BACK : PAL_BACK;
     uint8_t textCol = ntsc ? NTSC_TEXT : PAL_TEXT;
     uint8_t headerCol = ntsc ? NTSC_HEADER : PAL_HEADER;
-    uint8_t headerTextCol = ntsc ? NTSC_HEADER_TEXT : PAL_HEADER_TEXT;
     uint8_t highlightCol = ntsc ? NTSC_HIGHLIGHT : PAL_HIGHLIGHT;
-
+    rowBack[0] = headerCol;
+    rowText[0] = ntsc ? NTSC_HEADER_TEXT : PAL_HEADER_TEXT;
     // each body row's background (screen row r is body line scroll + r - 1)
-    uint8_t rowBack[TEXT_ROWS + 1], rowText[TEXT_ROWS + 1];
     for (int r = 1; r <= TEXT_ROWS; r++) {
         int line = scroll + r - 1;
         rowText[r] = r < TEXT_ROWS && line == colouredLine ? colouredText : textCol;
@@ -1234,6 +1256,22 @@ void textKernel() {
         rowBack[r] = back & TEXT_BACK_COLOUR ? (uint8_t)back
                    : back == TEXT_BACK_HIGHLIGHT ? highlightCol : back == TEXT_BACK_HEADER ? headerCol : backCol;
     }
+    if (hasFooter) {
+        rowBack[TEXT_ROWS - 1] = footerBack;
+        rowText[TEXT_ROWS - 1] = footerText;
+    }
+}
+
+void textKernel() {
+
+    if (scrollShown < 0)
+        packScreen();
+
+    uint8_t rowBack[TEXT_ROWS + 1], rowText[TEXT_ROWS + 1];
+    screenColours(rowBack, rowText);
+    bool ntsc = activeSystem == SYSTEM_NTSC;
+    uint8_t backCol = ntsc ? NTSC_BACK : PAL_BACK, textCol = ntsc ? NTSC_TEXT : PAL_TEXT;
+    uint8_t headerCol = rowBack[0], headerTextCol = rowText[0];
 
     // even frames start each row with pattern A and P0 at x = 0; odd frames
     // with pattern B and P0 at x = 3, which the B line's first HMOVE moves to 8
@@ -1328,6 +1366,197 @@ void textKernel() {
 
 #ifdef TEXTKERNEL_FRAME_HOOK
     TEXTKERNEL_FRAME_HOOK(); // the program's own end-of-frame work, while the 6507 still runs the stream
+#endif
+    vcsStartOverblank();
+}
+// ---------------------------------------------------------------------------
+// A bitmap in a text screen (ported from ChessElf's text kernel)
+
+static_assert(TEXT_BITMAP_BYTES == ROW32, "a bitmap line is packed as a text row's line");
+
+void textBitmapPack(const uint8_t *bits, uint8_t *out) {
+    uint8_t line[ROW_BYTES] = {0}; // (window reads a byte past a pair's)
+    for (int i = 0; i < 16; i++)
+        line[i] = bits[i];
+    for (int k = 0; k < MISSING; k++) {
+        int x = MISSING_X + 16 * k;
+        out[PAIRS + k] = (line[x >> 3] & (0x80 >> (x & 7))) ? 2 : 0;
+    }
+    for (int pair = 0; pair < PAIRS; pair++)
+        out[pair] = window(line, pair * 8 + pairShift(pair)) & (pairShift(pair) ? 0xFE : 0xFF);
+}
+
+// The three set-up lines before a block of the kernel's lines (a bitmap, or
+// a row drawn after one): VBLANK on, the sprites placed and sized as for the
+// screen, the colours set, the bus-stuffing masks loaded, VBLANK off at the
+// end of the third. Entered and left at cycle 0 of a line
+static void blockSetup(bool even, uint8_t back, uint8_t text) {
+    vcsWrite5(VBLANK, 2);
+    vcsWrite5(CTRLPF, 0x31);
+    vcsWrite5(PF0, 0x70); // mask 12 pixels at each side
+    vcsNop2();
+    vcsJmp3();
+    vcsSta3(RESP0);       // @23
+    vcsNop2n(6);
+    vcsSta3(RESPONE);     // @38
+    vcsWrite5(HMP0, even ? 0x60 : 0x30);
+    vcsWrite5(HMP1, 0x30);
+    vcsWrite5(PF1, 0);  // @53
+    vcsSta3(RESM0);     // @56: M0 at screen 104
+    vcsWrite5(PF2, 0);
+    vcsWrite5(COLUPF, 0);
+    vcsWrite5(HMM0, 0); // @71
+    vcsSta3(WSYNC);
+
+    vcsSta3(HMOVE);
+    vcsWrite5(NUSIZ0, 3);
+    vcsWrite5(NUSIZ1, 3);
+    vcsWrite5(REFP0, 0);
+    vcsWrite5(REFP1, 0);
+    vcsWrite5(GRP0, 0);
+    vcsWrite5(GRP1, 0);
+    vcsWrite5(COLUBK, back);
+    vcsWrite5(COLUP0, text);
+    vcsWrite5(COLUP1, text);
+    vcsWrite5(VDELP0, 0);
+    vcsWrite5(VDELP1, 0);
+    vcsWrite5(ENAM0, 0);
+    vcsLdaForBusStuff2();
+    vcsLdxForBusStuff2();
+    vcsLdyForBusStuff2();
+    vcsSta3(WSYNC);
+
+    vcsSta3(HMCLR);
+    vcsNop2(); vcsWrite3(HMP0, 0xC0);
+    vcsNop2(); vcsWrite3(HMP1, 0x80);
+    vcsNop2(); vcsWrite3(HMM0, 0x80); // with HMP1, for a first B line
+    vcsNop2n(23);
+    vcsJmp3();
+    vcsNop2(); vcsWrite3(VBLANK, 0); // @72
+    vcsSta3(WSYNC);
+}
+
+#define BLOCK_SETUP_LINES 3
+
+void textKernelBitmap(const uint8_t (*lines)[TEXT_BITMAP_BYTES], int count, uint8_t back, uint8_t ink, int rowsReplaced) {
+
+    if (scrollShown < 0)
+        packScreen();
+
+    uint8_t rowBack[TEXT_ROWS + 1], rowText[TEXT_ROWS + 1];
+    screenColours(rowBack, rowText);
+    bool even = (textFrame++ & 1) == 0;
+
+    // the lines it takes: as many as the screen's, the rest padding
+    int firstRow = 1 + rowsReplaced;
+    int used = PAD_TOP + ROW_LINES + HEADER_GAP + BLOCK_SETUP_LINES + count + 1 +
+               (TEXT_ROWS - firstRow) * (BLOCK_SETUP_LINES + ROW_LINES);
+    int pad = SCREEN_Y - used;
+    if (pad < 0) { // (too much asked of it: the bitmap cut short)
+        count += pad;
+        pad = 0;
+    }
+
+    vcsEndOverblank();
+    vcsSta3(WSYNC);
+    vcsSta3(WSYNC);
+    vcsSta3(WSYNC);
+    vcsSta3(WSYNC);
+
+    // the header row: set up as textKernel's
+    vcsWrite5(NUSIZ0, 3);
+    vcsWrite5(NUSIZ1, 3);
+    vcsWrite5(CTRLPF, 0x31);
+    vcsWrite5(PF0, 0x70);
+    vcsSta3(RESP0);       // @23
+    vcsNop2n(6);
+    vcsSta3(RESPONE);     // @38
+    vcsWrite5(HMP0, even ? 0x60 : 0x30);
+    vcsWrite5(HMP1, 0x30);
+    vcsWrite5(PF1, 0);  // @53
+    vcsSta3(RESM0);     // @56
+    vcsWrite5(PF2, 0);
+    vcsWrite5(COLUPF, 0);
+    vcsWrite5(HMM0, 0); // @71
+    vcsSta3(WSYNC);
+
+    vcsSta3(HMOVE);
+    vcsWrite5(REFP0, 0);
+    vcsWrite5(REFP1, 0);
+    vcsWrite5(GRP0, 0);
+    vcsWrite5(GRP1, 0);
+    vcsWrite5(COLUBK, rowBack[0]);
+    vcsWrite5(COLUP0, rowText[0]);
+    vcsWrite5(COLUP1, rowText[0]);
+    vcsWrite5(VDELP0, 0);
+    vcsWrite5(VDELP1, 0);
+    vcsWrite5(ENAM0, 0);
+    vcsLdaForBusStuff2();
+    vcsLdxForBusStuff2();
+    vcsLdyForBusStuff2();
+    vcsSta3(WSYNC);
+
+    vcsSta3(HMCLR);
+    vcsNop2(); vcsWrite3(HMP0, 0xC0);
+    vcsNop2(); vcsWrite3(HMP1, 0x80);
+    vcsNop2(); vcsWrite3(HMM0, 0x80);
+    vcsNop2n(23);
+    vcsJmp3();
+    vcsNop2(); vcsWrite3(VBLANK, 0); // @72
+    vcsSta3(WSYNC);
+
+    for (int i = 0; i < PAD_TOP; i++)
+        vcsSta3(WSYNC);
+
+    drawRow(rows32[0], even, back, ink);
+    for (int i = 0; i < HEADER_GAP; i++)
+        vcsSta3(WSYNC);
+
+    // the bitmap: its own set-up, its lines in turn A and B, a closing line
+    blockSetup(even, back, ink);
+    for (int line = 0; line < count; line++) {
+        if (((line & 1) == 0) == even) {
+            if (line == 0)
+                vcsNop2n(7); // SLEEP 14 from cycle 0
+            else {
+                vcsJmp3(); // SLEEP 13 from cycle 1
+                vcsNop2n(5);
+            }
+            lineA(lines[line]);
+        } else {
+            vcsSta3(HMOVE); // @03
+            vcsSta3(RESP0); // @06
+            vcsNop2n(5);    // SLEEP 10
+            lineB(lines[line]);
+        }
+    }
+    vcsWrite3(GRP0, 0);
+    vcsWrite3(GRP1, 0);
+    vcsWrite3(ENAM0, 0);
+    vcsSta3(WSYNC);
+
+    // the rows after it, each set up afresh
+    for (int r = firstRow; r < TEXT_ROWS; r++) {
+        blockSetup(even, rowBack[r], rowText[r]);
+        drawRow(rows32[r], even, rowBack[r], rowText[r]);
+    }
+
+    vcsWrite5(VBLANK, 2); // (the padding blank)
+    for (int i = 0; i < pad; i++)
+        vcsSta3(WSYNC);
+
+    swcha_prev = swcha;
+    inpt4_prev = inpt4;
+    swcha = vcsRead4(SWCHA);
+    vcsNop2();
+    inpt4 = vcsRead4(INPT4);
+    vcsNop2();
+    swchb_prev = swchb;
+    swchb = vcsRead4(SWCHB);
+    vcsNop2();
+
+#ifdef TEXTKERNEL_FRAME_HOOK
+    TEXTKERNEL_FRAME_HOOK();
 #endif
     vcsStartOverblank();
 }
